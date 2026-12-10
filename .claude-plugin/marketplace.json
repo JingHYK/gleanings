@@ -1,0 +1,11 @@
+{
+  "name": "gleanings",
+  "owner": { "name": "Jingxian Zhang" },
+  "plugins": [
+    {
+      "name": "gleanings",
+      "source": "./",
+      "description": "Research and ideas, kept for your agents: a local Markdown (Obsidian-compatible) knowledge base of what you researched, your ideas and projects, linked to each other and kept up to date from your conversations."
+    }
+  ]
+}

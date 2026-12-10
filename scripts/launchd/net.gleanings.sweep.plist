@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template. install.sh fills the __PLACEHOLDERS__ and copies it to ~/Library/LaunchAgents/.
+     Runs "gleanings.py sweep" with the run flag every 15 minutes and at login; a conversation idle
+     30 min or more with unprocessed messages gets one gleanings-sync run.
+     (No double hyphen inside this comment: XML forbids it, and launchd / plutil reject the file.) -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>net.gleanings.sweep</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PYTHON__</string>
+    <string>__SCRIPT__</string>
+    <string>--vault</string><string>__VAULT__</string>
+    <string>sweep</string><string>--run</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>__PATH__</string></dict>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>__LOGDIR__/gleanings-sweep.log</string>
+  <key>StandardErrorPath</key><string>__LOGDIR__/gleanings-sweep.log</string>
+</dict>
+</plist>
