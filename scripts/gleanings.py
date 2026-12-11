@@ -96,6 +96,7 @@ MODELS = {
     "init_extract": "claude-sonnet-5-5",  # gleanings-init phase 5: `claims extract`, claims with quotes per window
     "init_verify": "claude-haiku-5-5",    # gleanings-init phase 5: `claims verify-page` (in our tests Haiku caught as many
                                           # errors as Sonnet at ~1/10 the cost)
+    "organize": "claude-sonnet-5-5",      # background gleanings-organize: topic structure + classification review, when due
 }
 
 
@@ -287,7 +288,7 @@ This folder is the user's personal knowledge base. Full rules: the gleanings-ing
 - Folders: explored/ (things the user looked into: topics/ papers/ articles/ products/ repos/) and mine/ (the user's own: projects/ ideas/).
 - The template's headings, table headers, field names in English (a subheading added inside a section follows the content language); content, and fixed words such as `n/a: <reason>` or `(user, MM-DD)`, in the user's discussion language.
 - Every fact has a source mark; agent reasoning is marked *Inference*; unknowns are `unknown` / `undisclosed`.
-- New topics are created directly and reported in the reply.
+- New topics are created directly and reported in the reply. Ideas and projects list the topics (directions) they belong to in `topics:`; a topic page's `## Our ideas & projects` is generated from them.
 - Ideas the user raises or takes up get their page directly; ideas only the agent floated get none.
 - What the user said is never reworded; a changed position is added with its date, the old one kept in Changelog.
 - index.md is generated; finish every write with `gleanings.py done "<summary>"`.
@@ -431,10 +432,11 @@ def cmd_index(args):
                 if ts.get("serves"):
                     extra += ", serves " + ", ".join(f"[[{k}]]×{v}" for k, v in list(ts["serves"].items())[:3])
                 extra += ")"
-            elif t == "idea" and fm.get("status"):
-                extra = f" `{fm['status']}`"
-            elif as_list(fm.get("topics")):
-                extra = " · " + ", ".join(f"[[{x}]]" for x in as_list(fm.get("topics")))
+            else:
+                if t == "idea" and fm.get("status"):
+                    extra = f" `{fm['status']}`"
+                if as_list(fm.get("topics")):
+                    extra += " · " + ", ".join(f"[[{x}]]" for x in as_list(fm.get("topics")))
             out.append(f"- [[{stem}]]{extra} — {fm.get('summary') or ''}")
         out.append("")
     if uncategorized:
@@ -656,10 +658,52 @@ def topic_members(all_pages) -> dict[str, set]:
         if fm.get("type") == "topic":
             members.setdefault(p.stem, set()).update(m.strip() for m in ROW_RE.findall(body))
     for p, fm, _ in all_pages:
-        if fm.get("type") in ENTRY_TYPES + ("own-project",):
+        if fm.get("type") in ENTRY_TYPES:
             for top in as_list(fm.get("topics")):
                 members.setdefault(top, set()).add(p.stem)
     return members
+
+
+OWN_SECTION = "Our ideas & projects"   # on topic pages, written by gleanings.py from the ideas' / projects' `topics:`
+
+
+def _set_section(body: str, name: str, lines: list[str] | None) -> str:
+    """Replace `## name` (up to the next `## `) with `lines`; lines None → remove it. A new section goes before
+    `## Notes` (else `## Changelog`, else at the end)."""
+    rx = re.compile(r"^## " + re.escape(name) + r"[ \t]*\n(?:(?!## ).*\n?)*", re.M)
+    block = (f"## {name}\n" + "\n".join(lines) + "\n\n") if lines else ""
+    if rx.search(body):
+        return rx.sub(lambda m: block, body, count=1)
+    if not block:
+        return body
+    for anchor in ("## Notes", "## Changelog"):
+        m = re.search(r"^" + re.escape(anchor) + r"[ \t]*$", body, re.M)
+        if m:
+            return body[:m.start()] + block + body[m.start():]
+    return body.rstrip("\n") + "\n\n" + block.rstrip("\n") + "\n"
+
+
+def refresh_topic_owners(vault: Path, skip: set | None = None) -> set[str]:
+    """Write each topic page's `## Our ideas & projects` from the `topics:` of the own-project and idea pages (a
+    project or idea belongs to a direction; it is not a row of the comparison tables). Returns the changed paths."""
+    all_pages = list(pages(vault))
+    owners: dict[str, list[str]] = {}
+    for p, fm, _ in sorted(all_pages, key=lambda x: (x[1].get("type") != "own-project", x[0].stem)):
+        if fm.get("type") in ("own-project", "idea"):
+            label = "project" if fm.get("type") == "own-project" else "idea"
+            for top in as_list(fm.get("topics")):
+                owners.setdefault(str(top), []).append(f"- [[{p.stem}]] ({label})")
+    changed = set()
+    for p, fm, _ in all_pages:
+        # skip: uncommitted pages this commit does not own (someone may be editing them): left alone, not committed
+        if fm.get("type") != "topic" or str(p.relative_to(vault)) in (skip or ()):
+            continue
+        text = p.read_text(encoding="utf-8")
+        new = _set_section(text, OWN_SECTION, owners.get(p.stem))
+        if new.rstrip("\n") != text.rstrip("\n"):   # a change of trailing newlines alone is not a change
+            p.write_text(new.rstrip("\n") + "\n", encoding="utf-8")
+            changed.add(str(p.relative_to(vault)))
+    return changed
 
 
 def as_date(v) -> dt.date | None:
@@ -768,13 +812,55 @@ def entry_count(all_pages) -> int:
     return sum(1 for _, fm, _ in all_pages if fm.get("type") in ENTRY_TYPES)
 
 
-def organize_due(vault: Path, all_pages) -> tuple[bool, int, int]:
-    """(due, new entries since last organize, new entries needed)."""
+def topic_defs(all_pages) -> dict[str, str]:
+    """topic -> hash of its Definition / Includes / Excludes lines (what the classification review checks against)."""
+    import hashlib
+    out = {}
+    for p, fm, body in all_pages:
+        if fm.get("type") == "topic":
+            d = "\n".join(l.strip() for l in body.splitlines()
+                          if re.match(r"\s*\*\*(Definition|Includes|Excludes)(?::\*\*|\*\*:)", l))
+            out[p.stem] = hashlib.sha1(d.encode()).hexdigest()[:12]
+    return out
+
+
+def topics_changed(vault: Path, all_pages) -> list[str]:
+    """Topics created or redefined since the last organize. A state written before topic_defs existed: every topic
+    (one full review); never organized: none."""
+    lo = read_state(vault).get("last_organize")
+    last = (lo or {}).get("topic_defs")
+    if last is None:
+        # organized before topics of ideas / projects and the classification review existed: one full review
+        return sorted(topic_defs(all_pages)) if lo else []
+    return sorted(t for t, h in topic_defs(all_pages).items() if last.get(t) != h)
+
+
+def organize_due(vault: Path, all_pages, topics: bool = True) -> tuple[bool, int, int]:
+    """(due, new entries since last organize, new entries needed). Also due when a topic was created or redefined
+    since the last organize: older entries, ideas and projects may belong there (classification review)."""
     last = read_state(vault).get("last_organize", {})
     base = int(last.get("entries", 0))
     need = max(ORGANIZE_MIN, math.ceil(round(base * ORGANIZE_RATIO, 6)))
     new = entry_count(all_pages) - base
-    return new >= need, new, need
+    return new >= need or (topics and bool(topics_changed(vault, all_pages))), new, need
+
+
+def init_holds_organize(vault: Path) -> bool:
+    """A first build reading or building: topics are left to it (its end records the first organize). A proposal
+    waiting for the user, a stopped or a finished build holds nothing."""
+    return read_job(vault).get("stage") in INIT_ACTIVE
+
+
+ORGANIZE_MAX_FAILS = 3   # background organize gives up after this many failed runs in a row; then the conversation does it
+
+
+def background_runs(cfg: dict | None = None, vault: Path | None = None) -> bool:
+    """The launchd job is installed, auto sync is on and the background organize has not given up: the background
+    sweep tidies the topics when due."""
+    cfg = read_config() if cfg is None else cfg
+    if vault is not None and int((read_state(vault).get("organize_failed") or {}).get("n") or 0) >= ORGANIZE_MAX_FAILS:
+        return False
+    return cfg.get("auto_sync") is not False and LAUNCHD_PLIST.exists()
 
 
 def cmd_organize_check(args):
@@ -782,6 +868,9 @@ def cmd_organize_check(args):
     all_pages = list(pages(vault))
     due, new, need = organize_due(vault, all_pages)
     print(f"organize {'DUE' if due else 'not due'}: {new} new entries since last organize (threshold {need})")
+    ch = topics_changed(vault, all_pages)
+    if ch:
+        print("topics created or redefined since last organize: " + ", ".join(f"[[{t}]]" for t in ch))
     stats = topic_stats(all_pages)
     last_members = read_state(vault).get("last_organize", {}).get("topic_members", {})
     out = []
@@ -804,6 +893,11 @@ def cmd_organize_check(args):
     unc = sorted(p.stem for p, fm, _ in all_pages if fm.get("type") in ENTRY_TYPES and not as_list(fm.get("topics")))
     if len(unc) >= 2:
         out.append(f"uncategorized\t{len(unc)} entries\t" + ", ".join(unc) + " (new topic if ≥2 share a direction)")
+    if stats:   # every organize also reviews the classification (gleanings-organize §3b)
+        own = [p for p, fm, _ in all_pages if fm.get("type") in ("own-project", "idea")]
+        no_top = sorted(p.stem for p in own if not as_list(next(fm for q, fm, _ in all_pages if q == p).get("topics")))
+        out.append(f"review\t{entry_count(all_pages)} entries, {len(own)} ideas / projects, {len(stats)} topics"
+                   + (f"\tno topic yet: {', '.join(no_top)}" if no_top else ""))
     print("\n".join(out) if out else "no candidates")
 
 
@@ -898,6 +992,31 @@ def cmd_inbox_remind(args):
     own_write(vault, STATE, json.dumps(state, ensure_ascii=False, indent=2))
 
 
+def cmd_rm_topic(args):
+    """Delete one topic page (merge, dissolve). Only topic pages: entry, idea and project pages are never deleted.
+    A background step may run it (its tools cannot delete files)."""
+    vault = vault_path(args.vault)
+    step = os.environ.get("GLEANINGS_STEP") == "1"
+    if step and os.environ.get("GLEANINGS_ORGANIZE") != "1":   # only the background organize step, not the sync
+        sys.exit("rm-topic: not allowed in this background step")
+    name = args.name[:-3] if args.name.endswith(".md") else args.name
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        sys.exit(f"rm-topic: give the topic's file name, e.g. memory-layer (got {args.name!r})")
+    p = vault / FOLDERS["topic"] / f"{name}.md"
+    if not p.is_file():
+        sys.exit(f"rm-topic: no topic page {FOLDERS['topic']}/{name}.md")
+    fm, _ = parse_frontmatter(p.read_text(encoding="utf-8"))
+    if (fm or {}).get("type") != "topic":
+        sys.exit(f"rm-topic: {p.relative_to(vault)} is not a topic page")
+    if (fm or {}).get("origin") == "user" and (step or not args.user_agreed):
+        sys.exit(f"rm-topic: {name} is a topic the user asked for: delete it only after the user agrees in the "
+                 "conversation (--user-agreed); never in the background")
+    p.unlink()
+    left = [str(q.relative_to(vault)) for q, _, body in pages(vault) if f"[[{name}]]" in body or
+            name in [str(t) for t in as_list(_.get("topics"))]]
+    print(f"deleted {p.relative_to(vault)}" + (f"; still linked or listed by: {', '.join(left)}" if left else ""))
+
+
 def cmd_organized(args):
     vault = vault_path(args.vault)
     all_pages = list(pages(vault))
@@ -906,7 +1025,9 @@ def cmd_organized(args):
         "date": dt.date.today().isoformat(),
         "entries": entry_count(all_pages),
         "topic_members": {t: st["rows"] for t, st in topic_stats(all_pages).items()},
+        "topic_defs": topic_defs(all_pages),
     }
+    state.pop("organize_failed", None)   # organized (here or in a conversation): the background may try again
     own_write(vault, STATE, json.dumps(state, ensure_ascii=False, indent=2))
     print(f"recorded organize state: {state['last_organize']['entries']} entries")
 
@@ -1043,6 +1164,7 @@ def cmd_done(args):
             print(f"{rel}: {m}")
         sys.exit(f"done: not committed — {len(bad)} frontmatter problem(s); quote those values and run done again")
     now = dt.datetime.now()
+    refresh_topic_owners(vault)
     stamp_times(vault, vault_changes(vault), now)
     cmd_index(args)
     with open(vault / "log.md", "a", encoding="utf-8") as f:
@@ -1056,8 +1178,15 @@ def cmd_done(args):
                  if read_config().get("auto_sync", True) else "auto sync is off, so run `gleanings.py done` again "
                  "outside the sandbox (or `git commit` in the vault) to commit them")
         print(f"not committed here (git could not write .git, e.g. in a sandbox); the pages are saved: {later}")
-    due, new, need = organize_due(vault, list(pages(vault)))
-    if due:
+    bg = background_runs(vault=vault)
+    # in a conversation (no background job) only the entry threshold: a new topic alone does not start a full review
+    due, new, need = organize_due(vault, list(pages(vault)), topics=bg)
+    if due and init_holds_organize(vault):
+        print("organize due: it waits until the first build finishes (the build ends with the first organize)")
+    elif due and bg:
+        print(f"organize due ({new} new entries, threshold {need}, or a topic created / redefined): the background "
+              "job tidies the topics on its next run — nothing to do here")
+    elif due:
         print(f"ORGANIZE DUE: {new} new entries since last organize (threshold {need}) → run gleanings-organize now")
     else:
         print(f"organize not due ({new}/{need} new entries)")
@@ -1909,11 +2038,158 @@ def cmd_sweep(args):
             init_job_tick(vault, lock, time.time() + INIT_BUDGET)
             for line in init_status_lines(vault, cfg)[:2]:
                 print(f"init\t{line.strip()}")
+        if args.run and sync_on and not building and not args.filter_only and not quota_stopped():
+            organize_tick(vault, lock, cfg)
         if quota_stopped() and not args.filter_only:
             pause_for_quota(vault, quota_stopped())
     finally:
         if args.run:
             lock.unlink(missing_ok=True)
+
+
+def organize_overreach(vault: Path) -> list[str]:
+    """What a background organize changed but may not (the skill says so; this enforces it whatever the agent ran):
+    a deleted page other than an agent-made topic page; any change to a user-made topic page except its generated
+    `## Our ideas & projects`."""
+    bad = []
+    for rel in vault_changes(vault):
+        old = head_text(vault, rel)
+        if old is None or not rel.endswith(".md"):
+            continue
+        ofm, obody = parse_frontmatter(old)
+        ofm = ofm or {}
+        f = vault / rel
+        if not f.exists():
+            if ofm.get("type") != "topic" or ofm.get("origin") == "user":
+                bad.append(f"deleted {rel}")
+        elif ofm.get("type") == "topic" and ofm.get("origin") == "user":
+            strip = lambda t: _set_section(t, OWN_SECTION, None).rstrip("\n")
+            if strip(f.read_text(encoding="utf-8")) != strip(old):
+                bad.append(f"changed the user's topic {rel}")
+    return bad
+
+
+def _run_here(vault: Path) -> Path:
+    (vault / RUN_DIR).mkdir(parents=True, exist_ok=True)
+    return vault / RUN_DIR
+
+
+ORGANIZE_RETRY = dt.timedelta(hours=24)   # after a failed background organize, wait this long before the next try
+ORGANIZE_PROMPT = SKILLS_DIR / "gleanings-organize" / "SKILL.md"
+
+
+def organize_tick(vault: Path, lock: Path | None, cfg: dict) -> str | None:
+    """When organize is due (organize_due: enough new entries, or a topic created / redefined), run gleanings-organize
+    in the background: its candidates and the classification review, no user to ask (a user decision → an inbox
+    item). A failed or lint-breaking run is stashed, not committed, and retried after ORGANIZE_RETRY. On success:
+    one commit, the new baseline (`organized`), a notification. Returns the outcome, or None if nothing ran."""
+    all_pages = list(pages(vault))
+    due, new, need = organize_due(vault, all_pages)
+    if not due:
+        return None
+    if init_holds_organize(vault):   # the first build's proposal or build is under way: it organizes at its end
+        return None
+    st = read_state(vault)
+    failed = st.get("organize_failed") or {}
+    if int(failed.get("n") or 0) >= ORGANIZE_MAX_FAILS:   # given up: `done` asks the conversation to do it
+        return None
+    try:
+        if failed.get("at") and dt.datetime.now() - dt.datetime.fromisoformat(failed["at"]) < ORGANIZE_RETRY:
+            return None
+    except ValueError:
+        pass
+    try:
+        prep = prepare_vault(vault)   # someone editing now → wait; older edits are committed as manual edits first
+    except (GitBusy, subprocess.CalledProcessError):
+        prep = "busy"
+    if prep == "busy":
+        print("organize\twaits: the vault is being edited")
+        return None
+    models = {k: v for k, (v, _) in effective_models(cfg).items()}
+    codex = sync_agent(cfg) == "codex"
+    tmp = Path(tempfile.mkdtemp(prefix="gleanings-organize-"))
+    base_cmd = list(cfg.get("organize_cmd") or (DEFAULT_CODEX_WRITE_CMD if codex else DEFAULT_SYNC_CMD))
+    cmd, use_stdin = agent_cmd(base_cmd, vault, models["organize"], tmp=tmp, web=False, read_skills=True)
+    changed = topics_changed(vault, all_pages)
+    prompt = (f"Follow {ORGANIZE_PROMPT} §2–§5 for the vault {vault}, in the background: no user is present. "
+              f"Run gleanings.py exactly as: {PY_CMD} <command>. Why it is due: {new} new entries since the last "
+              f"organize (threshold {need})" + (f"; topics created or redefined: {', '.join(changed)}" if changed else "")
+              + ". Run `lint` and fix the problems in the pages you changed. Delete a topic page only with "
+              f"`{PY_CMD} rm-topic <name>`. Do not run `organized` or `done` and do not edit inbox.md: Gleanings "
+              "records and commits after you. Read inbox.md first. Where §3 / §3b say to ask the user, end with one "
+              "line per question `INBOX: - [ ] <today> · sync-review · <the change proposed and why, in the content "
+              "language>` — but not for a change an Open or Stale item already proposes, nor one the user already answered "
+              "in a Done item (that answer stands: keep the placement). Your final answer: first the line "
+              "`SUMMARY: <the changes, one short clause each, then the ideas / projects left without a topic and why, in "
+              "the content language; or 'no change'>`, then the "
+              "INBOX lines, if any.")
+    baseline = lint_issues(vault)
+    beat = _heartbeat(lock)
+    try:
+        ok, why, res, secs, deferred = run_step(cmd, **({"stdin": prompt} if use_stdin else {"arg": prompt}),
+                                                cwd=_run_here(vault),
+                                                env=dict(_step_env(vault, cfg), GLEANINGS_ORGANIZE="1"),
+                                                timeout=SYNC_TIMEOUT)
+    finally:
+        beat.set()
+        shutil.rmtree(tmp, ignore_errors=True)
+    text = str(res.get("result") or "")
+    m = re.search(r"^SUMMARY:\s*(.+)$", text, re.M)
+    summary = (m.group(1).strip() if m else "")[:3000]   # commit message and log.md: all of it (the reasons too)
+    entry = {"at": dt.datetime.now().isoformat(timespec="seconds"), "kind": "organize", "due": [new, need, changed],
+             "model": models["organize"], **step_usage(res), "duration_s": secs}
+    k = 0
+    if ok:
+        adds, rejected = inbox_returned(text, {})
+        adds = [(o, n) for o, n in adds if inbox_kind(n) == "sync-review"]
+        k = apply_inbox(vault, adds, [])
+        bad = organize_overreach(vault)
+        problems = sorted(lint_issues(vault) - baseline)
+        if bad:
+            ok, why = False, f"not allowed in the background: {bad[0]}" + (f" (+{len(bad) - 1})" if len(bad) > 1 else "")
+        elif problems:
+            ok, why = False, f"lint: {len(problems)} new problem(s)"
+    if ok:
+        files = set(vault_changes(vault))
+        pages_changed = sorted(p for p in files if p.endswith(".md") and p not in ("inbox.md",))
+        try:
+            commit_files(vault, f"organize: {summary or 'no change'}" + (f", {k} inbox item(s)" if k else ""), files)
+        except (GitBusy, subprocess.CalledProcessError):
+            ok, why, deferred = False, "git busy at commit", "git busy at commit"
+    if ok:
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_organized(argparse.Namespace(vault=str(vault)))
+        st = read_state(vault)
+        st.pop("organize_failed", None)
+        own_write(vault, STATE, json.dumps(st, ensure_ascii=False, indent=2))
+        entry.update(outcome="organized", pages_changed=len(pages_changed), inbox_items=k)
+        append_sync_log(vault, entry)
+        if pages_changed or k:
+            tell(vault, "Topics tidied: {s}" + (" ({k} question(s) in the inbox)" if k else ""),
+                 "topic 已整理：{s}" + ("（inbox 里有 {k} 个问题）" if k else ""),
+                 s=(summary[:150] + "…" if len(summary) > 150 else summary) or "-", k=k)   # details: log.md
+        print(f"organized\t{summary or 'no change'}")
+        return "organized"
+    stash = stash_changes(vault, "organize", vault_changes(vault))
+    if deferred:   # the environment (quota, network, CLI): not this step's fault, try again next run
+        entry.update(outcome=f"deferred: {deferred}", stash=stash)
+        append_sync_log(vault, entry)
+        print(f"organize\tdeferred ({deferred})")
+        return "deferred"
+    st = read_state(vault)
+    n = int((st.get("organize_failed") or {}).get("n") or 0) + 1
+    st["organize_failed"] = {"at": dt.datetime.now().isoformat(timespec="seconds"), "why": why, "n": n}
+    own_write(vault, STATE, json.dumps(st, ensure_ascii=False, indent=2))
+    if n >= ORGANIZE_MAX_FAILS:
+        tell(vault, "Tidying the topics in the background failed {n} times ({w}). Say \"tidy the topics\" in a "
+             "conversation to do it there", "后台整理 topic 连续失败 {n} 次（{w}）。在对话里说「整理一下 topic」就会在对话里做",
+             n=n, w=why)
+    entry.update(outcome=f"failed: {why}", stash=stash)
+    append_sync_log(vault, entry)
+    print(f"organize\tFAILED ({why}); retried after {ORGANIZE_RETRY}" + (f"; changes stashed: {stash}" if stash else ""))
+    return "failed"
 
 
 def vault_lang(vault: Path) -> str:
@@ -2323,8 +2599,20 @@ def write_bundle(vault: Path, d: dict, nums: list[int], kinds: list[str], *, cmd
     if paths_only:
         lines += ["Also referred to, not included (size cap) — Read before editing: " + ", ".join(paths_only), ""]
     lines += ["# inbox.md — Open", "", fence(open_items, nonce), "", "# Names in the vault", "",
-              vault_names(vault, all_pages, paths=True) or "(the vault is empty)", ""]
+              vault_names(vault, all_pages, paths=True) or "(the vault is empty)", "",
+              "# Topics (for the `topics:` of a new idea or project page, vault-rules §Frontmatter)", "",
+              fence(topic_list(all_pages) or "(no topics yet)", nonce), ""]
     return "\n".join(lines)
+
+
+def topic_list(all_pages) -> str:
+    """One line per topic: name and its Definition (what a new idea / project page is checked against)."""
+    out = []
+    for p, fm, body in sorted(all_pages, key=lambda x: x[0].stem):
+        if fm.get("type") == "topic":
+            m = re.search(r"^\s*\*\*Definition(?::\*\*|\*\*:)\s*(.*)$", body, re.M)
+            out.append(f"- [[{p.stem}]]: {(m.group(1).strip() if m else fm.get('summary') or '')[:300]}")
+    return "\n".join(out)
 
 
 def cli_result(stdout: str) -> dict:
@@ -2859,6 +3147,7 @@ def commit_files(vault: Path, summary: str, paths: set[str]) -> bool:
     import contextlib
     import io
     now = dt.datetime.now()
+    paths = set(paths) | refresh_topic_owners(vault, skip=set(vault_changes(vault)) - set(paths))
     stamp_times(vault, set(paths) & set(vault_changes(vault)), now)
     with contextlib.redirect_stdout(io.StringIO()):
         cmd_index(argparse.Namespace(vault=str(vault)))
@@ -5199,6 +5488,10 @@ def main():
     sub.add_parser("topics", help='list topics with their entry counts').set_defaults(fn=cmd_topics)
     sub.add_parser("organize-check", help='print topic merge / split / new-topic candidates').set_defaults(fn=cmd_organize_check)
     sub.add_parser("organized", help='record that the topics were just organized').set_defaults(fn=cmd_organized)
+    a = sub.add_parser("rm-topic", help='delete a topic page (gleanings-organize: merge / dissolve)')
+    a.add_argument("name", help="the topic's file name, e.g. memory-layer")
+    a.add_argument("--user-agreed", action="store_true", help="a topic the user asked for: the user agreed just now")
+    a.set_defaults(fn=cmd_rm_topic)
     s = sub.add_parser("inbox-remind", help='what to tell the user about inbox.md: at most once a day, new items '
                        'named, older ones counted (prints nothing otherwise)')
     s.add_argument("--peek", action="store_true", help="show it without recording a reminder"); s.set_defaults(fn=cmd_inbox_remind)

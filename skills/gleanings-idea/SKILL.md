@@ -47,7 +47,7 @@ Source material = the user's messages in this conversation (and, if the idea was
    - `researched` — competitors or related work actually researched;
    - `building` — a derived project exists (repo, prototype, landing page). Planning documents alone are not `building`.
    - Several apply → the highest one.
-7. **topics**: add a topic only if the idea's competitors/entries clearly sit in an existing topic. gleanings-idea does not create topics; many ideas (life pain points) have none. If competitors are later ingested as pages, gleanings-ingest creates their topic then.
+7. **topics**: the existing topics whose direction the idea belongs to (vault-rules §Frontmatter, `topics` of an idea or own-project). gleanings-idea does not create topics; many ideas (life pain points) have none. If competitors are later ingested as pages, gleanings-ingest creates their topic then, and the background classification review adds the idea to it.
 8. `## Derived projects`: own-projects / repos / prototypes started from it, else "none yet". Planning documents (product plan, research report) may be listed here as "doc: <path>".
 9. Changelog: `created (gleanings-idea, from <conversation / date>)`, in the content language.
 

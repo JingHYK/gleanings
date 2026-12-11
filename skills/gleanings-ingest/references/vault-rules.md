@@ -52,6 +52,7 @@ origin: ingest         # ingest | sync | init | idea (created by gleanings-idea)
 - idea pages use only type, title, summary, aliases, status (`raw | discussed | researched | building`), topics, created, updated, origin — no ids / via / verified.
 - own-project adds `path:` (local repo path) and `owner: self | team` (`team` = a project of the user's team / group built by others; the user follows it but did not build it).
 - topic pages need only type, title, summary, aliases, created, updated, origin (`user` when the user asked for the topic; otherwise the skill that created it, incl. `organize`).
+- **`topics` of an idea or own-project**: the existing topics whose Definition covers the direction it works in — what the idea or project itself is or builds — not only the topic its competitors sit in. A topic it only uses or needs (e.g. agent memory for a coaching app) is not its topic: that link is `## Related entries`. A project being built usually has one or more; an idea may have none (e.g. a life pain point no researched direction covers). They are not rows of the comparison tables: `gleanings.py` lists them on each topic page under `## Our ideas & projects` (generated; never edit that section by hand). Never create a topic for an idea or project; none fits → `[]`, and the classification review (gleanings-organize) looks again when topics change.
 
 ## Types
 

@@ -9,7 +9,7 @@ title: …
 summary: one sentence
 aliases: []
 status: raw            # raw | discussed | researched | building (highest that applies)
-topics: []             # 0 or more; life pain points often have none
+topics: []             # directions it belongs to (vault-rules §Frontmatter); life pain points often have none
 created: …
 updated: …
 origin: idea
@@ -41,7 +41,7 @@ path: /Users/…/repo
 owner: self            # self | team (built by others in the user's team / group)
 ids:
   repo:
-topics: []
+topics: []             # directions it belongs to (vault-rules §Frontmatter); a project being built usually has one
 created: …
 updated: …
 origin: init

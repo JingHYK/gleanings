@@ -242,7 +242,7 @@ they listed, then lint, and the page is committed. A page that fails twice is sk
    4. Topic rows, `## Topic & similar entries` and `## For us` as in gleanings-ingest steps 5–7, from what the conversations established.
    (The background commits each page after its checks; ignore `ORGANIZE DUE` during init.)
 5. **Attach sessions** (the background does this): every `research` / `idea` session is marked up to its last message, so gleanings-sync follows later messages.
-5b. **Cross-page pass** after the last batch (and after each batch when pages link each other): every name that now has a page is a `[[link]]` (remove "page to come" notes); each topic-table cell matches its entry page and cites the same source; rows without a page exist for every looked-into item that has no page yet; no build-process text left in pages ("row to be added" etc.).
+5b. **Cross-page pass** after the last batch (and after each batch when pages link each other): every name that now has a page is a `[[link]]` (remove "page to come" notes); each topic-table cell matches its entry page and cites the same source; rows without a page exist for every looked-into item that has no page yet; no build-process text left in pages ("row to be added" etc.). Every idea and own-project lists the topics it belongs to in `topics:` (own-projects were built before the topics).
 6. (The background does the rest:) lint, the organize baseline (this build counts as the first organize), `sync_since`, the commit "init: complete", the `init-proposal` inbox item closed, the raw extracts deleted, and a notification.
 
 ## 6. Progress and the end (in a conversation)

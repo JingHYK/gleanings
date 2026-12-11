@@ -69,6 +69,8 @@ origin: ingest   # user (the user asked for it) | ingest | sync | init | organiz
 
 `gleanings.py topics` computes, per topic: entry count, entries added in the last 30 days, last activity date, and which own-projects / ideas its entries serve (from the entries' `## For us` links). index.md shows them. Do not store these on the topic page; they are recomputed each time.
 
+`## Our ideas & projects` on a topic page lists the ideas and own-projects whose `topics:` name this topic. `gleanings.py` writes it at every commit (it is placed before `## Notes`); never edit it by hand — change the idea's or project's `topics:` instead.
+
 v1 has no parent/child topics and no hand-written topic relations; `Excludes (→ [[other-topic]])` is the only link between topics.
 
 ## Notes

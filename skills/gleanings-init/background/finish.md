@@ -9,7 +9,9 @@ Across the vault:
    has a row there.
 3. Two-way links that lint asks for (Related entries / Used & considered).
 4. No build-process text left in pages ("row to be added", "built later", …).
-Change only links, rows and these notes; do not rewrite content or attributions. Do not run `done`.
+5. Every idea and own-project page lists in `topics:` the topics it belongs to (vault-rules §Frontmatter, `topics` of an
+   idea or own-project): own-project pages were built before the topics existed.
+Change only links, rows, these notes and `topics:`; do not rewrite content or attributions. Do not run `done`.
 Current lint:
 {lint}
 Finish with `python3 {py} --vault {vault} lint` until it reports 0 problems.

@@ -15,7 +15,7 @@ Gleanings turns those conversations into one knowledge base on your Mac, with ev
 
 Under the hood: agent skills (`skills/`), a background job that syncs conversations idle for 30 minutes (`scripts/launchd/`), and a standard-library Python helper for everything deterministic (`scripts/gleanings.py`). Claude Code and Codex conversations go into the same vault, whichever account runs the background job. The vault and the job stay on your Mac; the job sends conversation text to the model of the account you choose (Anthropic or OpenAI), as your agent itself does.
 
-Status: early (0.6.1). macOS only.
+Status: early (0.6.2). macOS only.
 
 ## Install
 
@@ -96,12 +96,12 @@ Gleanings/
 
 What a page holds:
 - **Paper / article / product / repo**: what it is and how it works, evidence or cost, what is open source, what you yourself found or said about it, and "For us": how it bears on your ideas and projects.
-- **Topic**: what the direction covers and leaves out, and a table comparing its papers, products and repos on the things you asked about (each cell with its source and date).
+- **Topic**: what the direction covers and leaves out, a table comparing its papers, products and repos on the things you asked about (each cell with its source and date), and your ideas and projects in that direction.
 - **Idea**: the pain point, details, competitors, open questions, and the projects that came out of it.
 - **Project**: goal, open problems, what it uses or tried (models, libraries, services), and the research that helps it.
 - Every page: a one-line summary, links to related pages, and a Changelog. What you said is marked as yours, with the date and the conversation it came from; what an agent said is marked as the agent's.
 
-How pages connect: a researched item belongs to one or more topics and appears as a row in their tables; ideas and projects link the research that helps them (and the research page says how, under "For us"); an idea links the projects made from it. Topics are regrouped by gleanings-organize when they grow or overlap.
+How pages connect: a researched item belongs to one or more topics and appears as a row in their tables; ideas and projects belong to the topics of their direction and link the research that helps them (and the research page says how, under "For us"); an idea links the projects made from it. When enough new research has come in, or a topic is created or redefined, the background job tidies the topics (merges, splits, new topics) and checks that every researched item, idea and project is in the right topic, then tells you what changed (without the background job, your agent does this in a conversation).
 
 ### Background sync settings (`~/.config/gleanings/config.json`)
 

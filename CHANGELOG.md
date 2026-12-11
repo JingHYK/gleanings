@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.2
+
+- **Ideas and projects belong to topics**: each idea and project lists the topics (directions) it belongs to; every topic page shows them under "Our ideas & projects", next to its comparison tables. They are never rows of those tables.
+- **Topics are tidied in the background**: when enough new research has come in since the last tidy-up (saved in a conversation or by the background sync), or a topic was created or redefined, the background job tidies the topics and tells you what changed. Questions for you go to the inbox. Without the background job, your agent does it in the conversation, as before.
+- **Misplaced pages are corrected**: every tidy-up also checks where each entry, idea and project belongs, against each topic's definition. It moves only what is clearly misplaced, never what you placed yourself, and never changes a topic you created without asking.
+- Safety: the background tidy-up may delete only topic pages Gleanings made, never one you created; deleting any other page, or changing a topic you created, is refused and not committed.
+
 ## 0.6.1
 
 - **Pages keep how sure you were**: a hedged view ("might", "fairly useful") is never written as a firm one, in the page body, its summary and its Decisions; the first build's checks count it as a serious error.

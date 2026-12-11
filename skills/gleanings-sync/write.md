@@ -62,7 +62,7 @@ directly, by §2–§5. (`attached` in the job line is always `yes`; older bundl
 - **No `WebSearch` / `WebFetch` in this run** (the filter saw no correction or research): nothing can be checked —
   a user's correction is added "per user, unverified" with the old text kept; a new entry page gets `origin: sync`,
   `verified: no`, and its key facts marked unverified.
-- An idea the user raised or took up here → its idea page (create it as gleanings-idea would, IDEA §2, or update it).
+- An idea the user raised or took up here → its idea page (create it as gleanings-idea would, IDEA §2, or update it). Its `topics:` (and a new project page's): the topics in the bundle's "Topics" list whose Definition describes it (vault-rules §Frontmatter); none fits → `[]`.
   The user never has to say "note this idea". An idea only the agent floated, which the user did not take up, gets
   no page.
 - Progress, status, decisions and the user's own words about their projects and ideas → the project / idea page.

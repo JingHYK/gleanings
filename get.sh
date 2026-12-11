@@ -6,7 +6,7 @@
 # install.sh copies Gleanings to ~/.local/share/gleanings/app and sets it up from there; the download is deleted.
 # Env: GLEANINGS_VERSION (default below), GLEANINGS_TARBALL (a local archive instead of the download, for tests).
 set -euo pipefail
-VERSION="${GLEANINGS_VERSION:-0.6.1}"
+VERSION="${GLEANINGS_VERSION:-0.6.2}"
 APP="${GLEANINGS_APP:-$HOME/.local/share/gleanings/app}"
 if [ "${1:-}" = "--uninstall" ]; then
   [ -x "$APP/uninstall.sh" ] || { echo "Gleanings is not installed in $APP" >&2; exit 1; }
