@@ -147,7 +147,8 @@ in `## Used & considered`, grouped by role; update the existing row when the thi
 - Numbers, dates, funding, user counts: no source → do not write. Unknown → `unknown`; not published by the
   company → `undisclosed`. Never estimate.
 - Language: content follows the language the user used in that discussion (Chinese discussion → Chinese content);
-  headings, table headers, frontmatter keys in English. Quotes keep the original wording. Refer to the user as
+  the template's headings, table headers, frontmatter keys in English (a subheading you add follows the content
+  language). Quotes keep the original wording. Refer to the user as
   "the user" ("用户" in Chinese content), never "you". **Fixed words follow the content language** — this file
   writes them in English; for Chinese content use the Chinese column of the table below.
 
@@ -159,7 +160,7 @@ in `## Used & considered`, grouped by role; update the existing row when the thi
   | `session <id> [n]` | `会话 <id> [n]` |
   | `per user, unverified` | `用户说，未核实` |
   | `uncategorized` / `(no page)` / `also looked at: …` | `未归类` / `（未建页）` / `也看过：…` |
-  | `in use` / `tried, dropped` / `considered` | `在用` / `试过放弃` / `考虑过` |
+  | `in use` / `tried, dropped` / `considered` (must agree with the row's note) | `在用` / `试过放弃` / `考虑过` |
   | `to confirm` / `none yet` | `待确认` / `暂无` |
   | `self-reported` / `(researched in this conversation, <date>)` | `自称` / `（对话中调研，<date>）` |
   | `the conversation does not mention X (session <id> [a–b])` | `对话里没有提到 X（会话 <id> [a–b]）` |

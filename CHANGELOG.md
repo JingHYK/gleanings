@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+- **Pages keep how sure you were**: a hedged view ("might", "fairly useful") is never written as a firm one, in the page body, its summary and its Decisions; the first build's checks count it as a serious error.
+- **Links back only what they show**: a page cites a web page only for what that page says when opened; what the agent said in the conversation is marked as the agent's.
+- **`via` says how an item reached you**, including the agent's own search.
+- **Headings**: the template's section headings stay English; subheadings written inside a section follow the page's language.
+- **Used & considered**: a row's status agrees with its note.
+- README opening rewritten.
+
 ## 0.6.0
 
 - **Codex as the background account**: sync, the first build and its checks can all run on your Codex login, with Codex's own quota read after each step (pauses at 95%, continues after the reset). On a Mac with only Codex installed it is the default. Claude Code and Codex conversations are synced into the same vault either way.

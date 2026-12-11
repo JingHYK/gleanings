@@ -26,14 +26,17 @@ Shared by all Gleanings skills.
 ---
 type: paper            # paper | article | product | repo | own-project | idea | topic
 title: MemVault
-summary: One sentence - what it is and why it matters.   # content language; used by index.md
+summary: One sentence - what it is and why it matters.   # content language; used by index.md. A plan or view
+                        # of the user's keeps its hedge here too ("might try a paid plan" never becomes "will pay")
 aliases: []            # other names actually used for it, e.g. [k8s, Kubernetes]; short names only — no subtitles or descriptive phrases (they cause false lookup matches)
 ids:                   # fill what exists; used by lookup
   arxiv: "YYMM.NNNNN"  # always quoted
   doi:
   repo: https://github.com/owner/name
   website: https://example.com
-via: []                # how it reached the user: X post URL, who shared it; [] if the user pasted the link directly
+via: []                # how it reached the user: X post URL, who shared it, or the agent's research that found it
+                        # (e.g. 'agent search: <where it was found>'; the first build and sync add the session, 'session abcd1234 [30]');
+                        # [] only if the user brought it up themselves
 topics: []             # topic filenames; [] = uncategorized
 created: 2026-11-29
 updated: 2026-11-29
@@ -88,7 +91,7 @@ Every claim must show where it comes from:
 
 ## Language
 
-- **English**: headings, table headers, frontmatter keys, filenames, topic names, dimension names.
+- **English**: the template's headings, table headers, frontmatter keys, filenames, topic names, dimension names. A subheading you add inside a section is content: it follows the content language.
 - **Content follows the language the user used in that discussion**: body, table cells, summary. Chinese discussion → Chinese content.
 - Concepts the user habitually says in English stay English (context layer, agent loop, memory, GRPO, baseline, benchmark, connector, harness). Proper nouns, paper titles and quotes stay original.
 - Template hint text (e.g. "What problem, for whom") only says what the section is for; never copy it into the page.
@@ -107,7 +110,7 @@ Every claim must show where it comes from:
 | in no topic | `uncategorized` | `未归类` |
 | a name with no page | `(no page)` | `（未建页）` |
 | things only mentioned | `also looked at: …` | `也看过：…` |
-| status of a Used & considered row | `in use` / `tried, dropped` / `considered` | `在用` / `试过放弃` / `考虑过` |
+| status of a Used & considered row (its current state; it must agree with the row's note — still run as a comparison baseline is `in use`, a target platform not yet tried is `considered`) | `in use` / `tried, dropped` / `considered` | `在用` / `试过放弃` / `考虑过` |
 | waits for the user's confirmation | `to confirm` | `待确认` |
 | nothing yet | `none yet` | `暂无` |
 | a paper does not report it | `Not reported` | `论文没有报告` |

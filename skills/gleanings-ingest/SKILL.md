@@ -45,7 +45,7 @@ Run `gleanings.py lookup "<name or URL>"` for the item, for each original source
 
 ## 2. Decide what the item is
 
-- X post or second-hand article → trace to the original (paper, announcement, repo, official site). The post goes into `via`; the X post never gets its own page.
+- X post or second-hand article → trace to the original (paper, announcement, repo, official site). The post goes into `via`; the X post never gets its own page. An item you found by your own search goes into `via` as 'agent search: <where it was found>'.
 - An article that is itself the substance (a long essay, an interview) → `article` page, and each original source it is based on that deserves its own page gets one.
 - One post pointing to several things → handle each separately.
 - Type by primary release form (vault-rules §Types): paper / article / product / repo.

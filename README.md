@@ -1,18 +1,21 @@
 # Gleanings
 
-**Everything you research and think through with your agents — filed, connected, and put back to work.**
+**Gleanings keeps what you work out with Claude Code and Codex — the papers and products it researched for you, the ideas you talked through, the projects you're building — in one connected knowledge base, so your agent can build on all of it in later conversations.**
 
-You already do your research in Claude Code and Codex: papers, products, repos, competitor sweeps, half-formed ideas, decisions about what you're building. Then the conversation ends and most of it is lost. Gleanings turns those conversations into a knowledge base that grows on its own, and that every later conversation builds on.
+Much of what you do with your agent is figuring things out. You ask it to read a paper and explain it, check what a blog post really claims, find and compare products. You talk an idea through until you know what it should be. You make decisions on the project it's helping you build. Many conversations end with something worth keeping, and then it's buried in its own thread. The next paper on the same topic starts from zero. The product that answers your idea's open question sits in a chat you've forgotten. Your project never hears about the research that would have changed a decision.
 
-- **Nothing to remember to save.** Keep talking to your agent as usual. When a conversation goes quiet, Gleanings files what mattered: new research, corrections, your opinions, decisions on your ideas and projects.
-- **Starts from your history.** It reads your past months of Claude Code and Codex conversations and proposes a vault. You confirm one list; it builds the rest in the background.
-- **Everything connects.** Each paper, product and repo sits in a topic with a comparison table and links to the ideas and projects it helps. New findings update old pages, and an idea shows what you have already researched that applies to it — work from weeks ago keeps paying off.
-- **Sourced, with your words kept apart.** Every fact carries its source. What you said is kept separate from what the agent said and quoted with its conditions intact; in the first build, every page is checked against the original conversation.
-- **Context for any agent.** Ask "what did we find about X?" in Claude Code or Codex and get an answer that links to the pages. The vault is plain Markdown in a local git repository: open it in Obsidian, edit it by hand.
+Gleanings turns those conversations into one knowledge base on your Mac, with everything linked:
+
+- **Research, ideas and projects in one place.** The papers, articles, products and repos you dug into: what each one is, what you learned, and where that came from. Every idea, with your own words, decisions and open questions. Every project, with its goal, open problems and the tools it uses, tried or considered. It can start from the conversations already on your Mac: it proposes what to build, you approve, and it builds the pages in the background.
+- **New research lands next to the old.** A new paper or product goes into its topic's comparison table, next to the earlier ones in the same direction, and is linked to the ideas and projects it bears on.
+- **Ideas and projects pick up what you've learned.** Open an idea or a project to see the research that applies to it and what is still open.
+- **Nothing to remember to save.** When a conversation goes quiet, Gleanings files new findings, your opinions, decisions on your ideas and progress on your projects.
+- **Sourced, with your words kept apart.** Every fact has a source. What you said is kept apart from what the agent said.
+- **Ask, and get linked answers.** Ask "what did we find about X?" in Claude Code or Codex and get an answer that links to the pages. It's plain Markdown in a local git repo: open it in Obsidian or edit it by hand.
 
 Under the hood: agent skills (`skills/`), a background job that syncs conversations idle for 30 minutes (`scripts/launchd/`), and a standard-library Python helper for everything deterministic (`scripts/gleanings.py`). Claude Code and Codex conversations go into the same vault, whichever account runs the background job. The vault and the job stay on your Mac; the job sends conversation text to the model of the account you choose (Anthropic or OpenAI), as your agent itself does.
 
-Status: early (0.6.0). macOS only.
+Status: early (0.6.1). macOS only.
 
 ## Install
 

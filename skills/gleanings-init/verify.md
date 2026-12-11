@@ -44,6 +44,9 @@ message does not support?
     every point in that message it could apply to — also when it comes after a question about something else —
     unless the message itself ties it to one other point only; dropped, it is `condition`, not `wording`;
   - the scope is widened: the user said it of some items, the sentence says all / more items (`scope`);
+  - a relative view is made absolute: "more useful in X" written as "only useful in X", "fairly good" as "the
+    best", "often" as "always" (`scope`) — the sentence now claims more than the user said (a "maybe" written as a
+    fact is `not_decided`, above);
   - a concrete detail the cited user message does not contain — a language, product, number, place, condition,
     reason or requirement — is given as what the user said, wants, plans, prefers or observed (`added`). Test: can
     you point to a word in the covered part that the user's message has no basis for and that changes what the
@@ -51,7 +54,7 @@ message does not support?
     written as "try it on Windows"). Neutral labels that only name what the user referred
     to ("the first two ideas" → their names) are not added;
   - the cited message is about something else (`unrelated`).
-- `minor` — no, but the wording could be closer: a compressed paraphrase, a hedge slightly softened or a nuance
+- `minor` — no, but the wording could be closer: a compressed paraphrase, a hedge slightly weakened ("maybe" → "probably"; removed entirely is `not_decided` / `scope`) or a nuance
   lost **without** changing what the user is said to have decided or required (a dropped "not final yet" does change
   it: see `condition`), two of the user's points merged,
   or a list partly drawn from a neighbouring message (`wording`).

@@ -72,7 +72,7 @@ For each `research` / `idea` session: `gleanings.py extract --session <id> --out
 ```markdown
 # <session id> · <date> · <one line>
 ## Items
-- <Name> | type: paper/article/product/repo | ids/links: … | aliases used: … | via: <X post / who shared> 
+- <Name> | type: paper/article/product/repo | ids/links: … | aliases used: … | via: <X post / who shared / the agent's search that found it, with [n]> 
   - engagement: user asked by name / user asked to research its group / user followed up ([n]) / user tried it / one round only / named only
   - user asked about: <aspects, in the user's words> → dimension candidates. A quote of the user is the whole
     sentence that carries the evidence: never cut out the names asked about, a condition, or who owns what.
@@ -209,9 +209,13 @@ they listed, then lint, and the page is committed. A page that fails twice is sk
       - **status now**: does it still exist — site up, repo last commit, product not shut down, latest paper version;
       - **open source**: what is open and the license. GitHub API `Other` / `NOASSERTION` means GitHub could not classify the file, not "no license": read the LICENSE file itself; never overwrite an earlier license fact with "Other";
       - **anything the user doubted or corrected** in the old conversation that the conversation left unsettled.
+      **A web link is a source only for what that page says when you open it in this step.** A statement from the old
+      conversation that you did not check on the page keeps the conversation message as its only source (no link next
+      to it); one the page now contradicts is written as the page says, with the link.
       A key fact that contradicts the old conversation → write the current one with its source; keep the old statement in Changelog with the date. Different but compatible facts (an archive date vs. "stopped maintenance", a newer version) are additions, not corrections.
    2a. **`(user, MM-DD)` only for the user's own words or decisions** (step 1's rules), checked against the cited
-       message. Every mark and every inline "the user … / the agent …" statement carries its message number (`[n]`, with
+       message. A label or summary that restates them (a Decisions line's lead-in, the frontmatter summary) keeps the
+       same commitment, in the page's language: 「下个月也许试试 Windows 版」 is not 「下个月做 Windows 版」. Every mark and every inline "the user … / the agent …" statement carries its message number (`[n]`, with
        `session <shortid>` when the page uses more than one session).
    2b. **`gleanings.py claims check-page <page> --claims <tmp>/claims/<session>.jsonl [--claims …]`** — code, free.
        It lists: user marks citing a message with no verified user claim (for an agreement mark: a `user_agreement`); inline user

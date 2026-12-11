@@ -19,7 +19,7 @@ Adapted from the final quality review of [DeepPaperNote](https://github.com/917D
 - [ ] No guessed values; unknowns written `unknown` / `undisclosed` / "Not reported".
 
 **Language & format**
-- [ ] Headings, table headers, field names in English; content in the user's discussion language; user's English terms kept.
+- [ ] The template's headings, table headers, field names in English (subheadings you add follow the content language); content in the user's discussion language; user's English terms kept.
 - [ ] Each paragraph opens with its conclusion; terms explained on first use.
 - [ ] Topic table cells ≤ ~15 words.
 - [ ] Peers looked into are rows (without a page if not researched by the user); things only named are not rows. A new topic has ≥2 rows doing the same job.

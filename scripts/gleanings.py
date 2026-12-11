@@ -285,7 +285,7 @@ This folder is the user's personal knowledge base. Full rules: the gleanings-ing
 
 - One page per thing; run `gleanings.py lookup` before creating a page.
 - Folders: explored/ (things the user looked into: topics/ papers/ articles/ products/ repos/) and mine/ (the user's own: projects/ ideas/).
-- Headings, table headers, field names in English; content, and fixed words such as `n/a: <reason>` or `(user, MM-DD)`, in the user's discussion language.
+- The template's headings, table headers, field names in English (a subheading added inside a section follows the content language); content, and fixed words such as `n/a: <reason>` or `(user, MM-DD)`, in the user's discussion language.
 - Every fact has a source mark; agent reasoning is marked *Inference*; unknowns are `unknown` / `undisclosed`.
 - New topics are created directly and reported in the reply.
 - Ideas the user raises or takes up get their page directly; ideas only the agent floated get none.
