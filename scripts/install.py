@@ -5,7 +5,7 @@ install:   create the vault if missing, merge {vault, kb_py} into ~/.config/glea
            into each agent's user skill folder, render and load the launchd job. Idempotent.
 uninstall: undo exactly what install recorded in ~/.config/gleanings/install.json. Never deletes the vault.
 
-User-level skill folders: Claude Code reads ~/.claude/skills, Codex and Cursor read ~/.agents/skills.
+User-level skill folders: Claude Code reads ~/.claude/skills, Codex reads ~/.agents/skills.
 Everything is relative to $HOME, so the tests run it against a temporary HOME. `launchctl` is $LAUNCHCTL if set
 (tests point it at a stub), else /bin/launchctl.
 """
@@ -27,7 +27,7 @@ SCRIPT = REPO / "scripts" / "gleanings.py"
 SKILLS = REPO / "skills"
 PLIST_TEMPLATE = REPO / "scripts" / "launchd" / "net.gleanings.sweep.plist"
 LABEL = "net.gleanings.sweep"
-AGENTS = ("claude", "codex", "cursor")
+AGENTS = ("claude", "codex")
 HOME = Path.home()
 CONFIG_DIR = HOME / ".config" / "gleanings"
 CONFIG = CONFIG_DIR / "config.json"
@@ -35,11 +35,9 @@ MANIFEST = CONFIG_DIR / "install.json"
 PLIST = HOME / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 LOG_DIR = HOME / "Library" / "Logs"
 LOG = LOG_DIR / "gleanings-sweep.log"
-# User-level skill folders. Codex and Cursor both read ~/.agents/skills, so one
-# set of links serves both and Cursor does not see the same skill twice.
-SKILL_DIRS = {"claude": HOME / ".claude" / "skills", "codex": HOME / ".agents" / "skills",
-              "cursor": HOME / ".agents" / "skills"}
-SETUP_KEYS = ("auto_sync", "auth", "daily_cap_usd", "init_cap_usd")   # written by `gleanings.py setup`
+# User-level skill folders (Claude Code, Codex).
+SKILL_DIRS = {"claude": HOME / ".claude" / "skills", "codex": HOME / ".agents" / "skills"}
+SETUP_KEYS = ("auto_sync", "auth", "agent", "daily_cap_usd", "init_cap_usd")   # written by `gleanings.py setup`
 # Where a downloaded or plugin copy of Gleanings is installed, so the config, the skill links and the launchd job
 # point to a path that stays (a plugin's own folder changes with every update and old ones are removed; a download
 # sits in a temp folder). A git checkout (development) is used in place.
@@ -142,15 +140,23 @@ def find_claude() -> str | None:
     return None
 
 
+def find_codex() -> str | None:
+    """Absolute path of the `codex` CLI (launchd has no PATH of its own). $CODEX_BIN, when set, is the only place
+    looked at (tests)."""
+    cands = [os.environ["CODEX_BIN"]] if "CODEX_BIN" in os.environ else \
+        [shutil.which("codex"), "/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
+    for c in cands:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return os.path.abspath(c)
+    return None
+
+
 def present_agents() -> list[str]:
     found = []
     if find_claude() or (HOME / ".claude").is_dir():
         found.append("claude")
-    if shutil.which("codex") or (HOME / ".codex").is_dir():
+    if find_codex() or (HOME / ".codex").is_dir():
         found.append("codex")
-    if shutil.which("cursor-agent") or shutil.which("cursor") or (HOME / ".cursor").is_dir() \
-            or (HOME / ".local" / "bin" / "cursor-agent").exists():
-        found.append("cursor")
     return found
 
 
@@ -158,6 +164,9 @@ def parse_agents(s: str | None) -> list[str]:
     if s is None:
         return present_agents()
     names = [a.strip().lower() for a in s.split(",") if a.strip()]
+    if "cursor" in names:   # no longer supported: an old GLEANINGS_AGENTS / command line still works
+        say("  note: Cursor is no longer supported; skipped")
+        names = [a for a in names if a != "cursor"]
     if names in (["none"], []):
         return []
     bad = [a for a in names if a not in AGENTS]
@@ -177,10 +186,11 @@ def points_into_repo(link: Path) -> bool:
     return target == REPO or REPO in target.parents
 
 
-def plist_path_env(python: str, claude: str | None, git: str | None) -> str:
+def plist_path_env(python: str, claude: str | None, git: str | None, codex: str | None = None) -> str:
     dirs = [str(Path(python).parent)]
-    if claude:
-        dirs.append(str(Path(claude).parent))
+    for cli in (claude, codex):
+        if cli:
+            dirs.append(str(Path(cli).parent))
     if git:
         dirs.append(str(Path(git).parent))
     out = []
@@ -252,11 +262,23 @@ def terminal_build(python: str, vault: Path, no_launchd: bool):
 
 def terminal_setup(python: str):
     """The rest of the first setup, asked in Terminal: which account runs the background model, and its caps."""
+    default = "1" if find_claude() or not find_codex() else "2"
     say("")
     say("Which account runs the background model calls?")
-    say("  1) your Claude Code login: your plan's quota; pauses at 95% and continues after the reset (default)")
-    say("  2) your own Anthropic API key: pay per use, with a daily cap; kept in your Mac's Keychain")
-    if ask(">", "1") != "2":
+    say("  1) your Claude Code login: your plan's quota; pauses at 95% and continues after the reset" +
+        (" (default)" if default == "1" else ""))
+    say("  2) your Codex login: your ChatGPT plan's quota; pauses at 95% and continues after the reset" +
+        (" (default)" if default == "2" else ""))
+    say("  3) your own Anthropic API key: pay per use, with a daily cap; kept in your Mac's Keychain")
+    choice = ask(">", default)
+    if choice == "1" and default == "1":   # the default already: nothing to write
+        return
+    if choice in ("1", "2"):
+        r = gleanings(python, "setup", "backend", "codex" if choice == "2" else "login")
+        if r.returncode != 0:
+            say(f"  not changed: {(r.stderr or r.stdout).strip()}")
+        return
+    if choice != "3":
         return
     if gleanings(python, "setup", "key", interactive=True).returncode != 0:
         say("No key saved: the background uses your Claude Code login. Later: tell your agent \"use my API key\".")
@@ -345,6 +367,11 @@ def cmd_install(a):
     say(f"Undo: {REPO / 'uninstall.sh'}  (removes the links, the launchd job and the config keys it added; "
         "never the vault)")
     say("")
+    if auto_sync is not None and not find_claude() and find_codex():   # a new install on a Codex-only machine
+        r = subprocess.run([python, str(SCRIPT), "setup", "backend", "codex"], capture_output=True, text=True,
+                           env=dict(os.environ, PATH=f"{Path(find_codex()).parent}:{os.environ.get('PATH', '')}"))
+        if r.returncode != 0:
+            say(f"  ! could not set the background to your Codex login: {(r.stderr or r.stdout).strip()}")
     if asking and auto_sync:
         terminal_setup(python)
     r = gleanings(python, "setup", "show")
@@ -430,20 +457,21 @@ def install_steps(python, git, cfg, vault, agents, no_launchd, rec, save_manifes
     if already:
         kept.append(f"{already} skill link(s) already in place")
     if not agents:
-        warnings.append("no agent selected or found: no skill links made (use --agents claude,codex,cursor)")
+        warnings.append("no agent selected or found: no skill links made (use --agents claude,codex)")
 
     # 4. launchd
-    claude = find_claude()
-    if not claude:
-        warnings.append("`claude` CLI not found (looked at $CLAUDE_BIN, PATH, ~/.local/bin, /opt/homebrew/bin, "
-                        "/usr/local/bin): the background sync needs it; install it and run install.sh again")
+    claude, codex = find_claude(), find_codex()
+    if not claude and not codex:
+        warnings.append("neither the `claude` nor the `codex` CLI was found (looked at $CLAUDE_BIN, PATH, ~/.local/bin, "
+                        "/opt/homebrew/bin, /usr/local/bin): the background sync needs one; install it and run "
+                        "install.sh again")
     plist_written = rec["plist_written"]
     if no_launchd:
         kept.append("launchd job: skipped (--no-launchd)")
     else:
         mkdirs(PLIST.parent, created_dirs)
         mkdirs(LOG_DIR, created_dirs)
-        path_env = plist_path_env(python, claude, git)
+        path_env = plist_path_env(python, claude, git, codex)
         text = render_plist(python, vault, path_env)
         if PLIST.exists() and not plist_written and LABEL not in PLIST.read_text(encoding="utf-8", errors="replace"):
             sys.exit(f"error: {PLIST} exists and is not ours; not overwritten")
@@ -600,7 +628,7 @@ def cmd_plugin_check(a):
             if cfg.get("vault") and lock.exists() and time.time() - lock.stat().st_mtime < 4200:
                 return   # the background is running from the copy: the next session refreshes it
             copy_app()
-            # new or renamed skills: the links for Codex / Cursor again (settings untouched)
+            # new or renamed skills: the links for Codex again (settings untouched)
             subprocess.run([sys.executable, str(APP / "scripts" / "install.py"), "install", "--no-questions",
                             "--plugin", "--no-launchd"], capture_output=True, timeout=120)
     except Exception:   # a session must never fail because of this check
@@ -612,13 +640,13 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("install")
     s.add_argument("--vault", help="vault folder (default: $GLEANINGS_VAULT, else config, else ~/Gleanings)")
-    s.add_argument("--agents", help="comma list of claude,codex,cursor or none (default: $GLEANINGS_AGENTS, "
+    s.add_argument("--agents", help="comma list of claude,codex or none (default: $GLEANINGS_AGENTS, "
                                     "else the agents found on this machine)")
     s.add_argument("--no-launchd", action="store_true", help="do not install or load the launchd job")
     s.add_argument("--python", help="python3 for the launchd job (default: this interpreter)")
     s.add_argument("--no-questions", action="store_true", help="ask nothing, even in Terminal (scripts)")
     s.add_argument("--plugin", action="store_true", help="installed as a Claude Code plugin: no skill links for "
-                   "Claude Code (the plugin has them), links for Codex / Cursor when present")
+                   "Claude Code (the plugin has them), links for Codex when present")
     s.set_defaults(fn=cmd_install)
     sub.add_parser("plugin-check").set_defaults(fn=cmd_plugin_check)
     s = sub.add_parser("uninstall")

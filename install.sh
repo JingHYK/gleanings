@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install Gleanings for the current user. Idempotent; no sudo.
-#   ./install.sh [--vault PATH] [--agents claude,codex,cursor|none] [--no-launchd]
+#   ./install.sh [--vault PATH] [--agents claude,codex|none] [--no-launchd]
 # Env: GLEANINGS_VAULT (vault, default ~/Gleanings), GLEANINGS_AGENTS, GLEANINGS_NO_LAUNCHD=1,
 #      PYTHON (python3 >= 3.9 to use), CLAUDE_BIN (path of the claude CLI), LAUNCHCTL (launchctl to call).
 # What it does: README.md. Undo: ./uninstall.sh

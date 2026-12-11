@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- **Codex as the background account**: sync, the first build and its checks can all run on your Codex login, with Codex's own quota read after each step (pauses at 95%, continues after the reset). On a Mac with only Codex installed it is the default. Claude Code and Codex conversations are synced into the same vault either way.
+- **Cursor is no longer read or linked.**
+- **First build reads the source before it decides**: the proposal opens your original message before it reclassifies, drops or demotes an item, or asks you anything, so it no longer asks what you already said or drops a product you asked about by name.
+- **"Not final yet" is kept**: agreement that comes with a condition or a reservation is recorded with it, and the checks treat a lost condition as a serious error.
+- **Notifications in plain words**, in the language of your vault.
+- Fixes: stopping a build from a conversation is never undone by a step running at the time; a failed step past the quota line pauses instead of counting as a failure; switching account ends the other account's quota pause; the background finds `codex` installed through npm or nvm.
+
 ## 0.5.0 — first public version
 
 - **Research in, page out** (gleanings-ingest): share a link, paper, repo or product name and ask to look into it; the result is saved as a page with sources, what you said marked as yours, compared in a topic table, and linked to the ideas and projects it helps.
@@ -9,4 +18,4 @@
 - **First build from your past conversations** (gleanings-init): you confirm the range and the proposal; reading and building run in the background, one checked page at a time.
 - **Topics stay tidy** (gleanings-organize): topics are merged or split as they grow; "look at the inbox" goes through what waits for you.
 - **Setup in Terminal or in conversation** (gleanings-setup): background sync on or off; the background runs on your Claude Code login (plan quota, pauses at 95% and continues by itself) or on your own Anthropic API key (kept in the macOS Keychain, with daily and first-build spending caps).
-- Plain Markdown in a git repository; opens in Obsidian or any Markdown editor; works with Claude Code, Codex and Cursor.
+- Plain Markdown in a git repository; opens in Obsidian or any Markdown editor; works with Claude Code and Codex.

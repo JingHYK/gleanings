@@ -106,7 +106,11 @@ Small classified edits on the idea page:
   the user agreed → `(user agreed, MM-DD)` (only when a later user message clearly confirms it — saying so, or telling the agent to go
   ahead and do it; a question about it, "ok" / "continue", or moving on is not agreement; the agent restating what
   the user said → cite the user's own message); agreed in principle but details left open ("makes sense, but the details
-  need more thought") → the agreed part in Details `(user agreed, MM-DD)`, the open details as an Open question; suggested by the agent, not
+  need more thought") → the agreed part in Details `(user agreed, MM-DD)`, the open details as an Open question; every
+  condition kept, and a "not final yet" in the same message ("we need to check the rest before we finally decide")
+  applies to every point it could cover, even after a question about something else, unless the message ties it
+  to one other point only → a conditional view, not `user agreed`, not under Decisions (details left open, as
+  above, do not make the agreed part conditional); suggested by the agent, not
   confirmed — including the agent's fix to a problem the user raised → not in Details, put it under
   `## Open questions` as an option;
 - new open question → `## Open questions`, as a question;

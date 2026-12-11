@@ -12,7 +12,7 @@ Commands (v0.2):
   organize-check           is gleanings-organize due; list its candidates (thin / large / overlap / uncategorized)
   organized                record the current state as "last organize" (end of gleanings-organize / gleanings-init)
   done "<summary>"         index + append log.md + git commit; says whether gleanings-organize is due
-  sessions [--since 6m]    list local agent conversations (Claude Code, Codex, Cursor) with counts
+  sessions [--since 6m]    list local agent conversations (Claude Code, Codex) with counts
   extract  [--since 6m] --out DIR [--users-only] [--session ID] [--from N]
                            write conversations as text, one file per session, messages numbered
   mark <session> <n> [--detach|--seen]  record a session as processed up to message n (attached unless --seen)
@@ -31,7 +31,7 @@ Commands (v0.2):
 Vault: --vault, else $GLEANINGS_VAULT, else "vault" in ~/.config/gleanings/config.json.
 Config file: $GLEANINGS_CONFIG, else ~/.config/gleanings/config.json.
 Conversation sources: read under $GLEANINGS_SOURCES instead of the home folder when it is set
-  (same sub-paths: .claude/projects, .codex/sessions, .cursor/projects, Library/Application Support/Cursor/...);
+  (same sub-paths: .claude/projects, .codex/sessions);
   used by the tests.
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ FOLDERS = {
     "product": "explored/products", "repo": "explored/repos",
     "own-project": "mine/projects", "idea": "mine/ideas",
 }
-RENAMED_TYPES = {"project": "repo"}   # old type names → new (2026-12-08)
+RENAMED_TYPES = {"project": "repo"}   # old type names → new (before 0.5.0)
 OLD_FOLDERS = {"papers": "explored/papers", "articles": "explored/articles", "products": "explored/products",
                "projects": "explored/repos", "topics": "explored/topics", "ours": "mine/projects", "ideas": "mine/ideas"}
 TYPE_ORDER = ["topic", "paper", "article", "product", "repo", "own-project", "idea"]
@@ -94,8 +94,8 @@ MODELS = {
     "init_merge": "claude-opus-5-5",      # gleanings-init phase 4: merge findings, write the proposal
     "init_build": "claude-opus-5-5",      # gleanings-init phase 5: build pages from the confirmed proposal
     "init_extract": "claude-sonnet-5-5",  # gleanings-init phase 5: `claims extract`, claims with quotes per window
-    "init_verify": "claude-haiku-5-5",    # gleanings-init phase 5: `claims verify-page` (in testing Haiku caught as many of
-                                          # the 14 known errors as Sonnet at ~1/10 the cost)
+    "init_verify": "claude-haiku-5-5",    # gleanings-init phase 5: `claims verify-page` (in our tests Haiku caught as many
+                                          # errors as Sonnet at ~1/10 the cost)
 }
 
 
@@ -103,14 +103,17 @@ def read_config() -> dict:
     return json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
 
 
-# With config "agent": "codex" the sync steps run through `codex exec`; these defaults replace the Claude
-# ones for those steps (chosen from `codex debug models`, CLI 0.168.0, 2026-12-08: gpt-6-luna "Fast and affordable
-# model for easier tasks."; gpt-6.2-sol "Fast, go-to model for coding and everyday work."). Same override: "models".
-CODEX_MODELS = {"sync_filter": "gpt-6-luna", "sync_write": "gpt-6.2-sol"}
+# With config "agent": "codex" every background step runs through `codex exec` on the user's Codex login; these
+# defaults replace the Claude ones, tier for tier (Haiku → luna, Sonnet → sol, Opus → astra; from `codex debug
+# models`, CLI 0.168.0, 2026-12-11: gpt-6-luna "Fast and affordable model for easier tasks."; gpt-6.2-sol "Fast,
+# go-to model for coding and everyday work."; gpt-6.2-astra "Our most capable model for complex coding and
+# professional work."). Same override: "models".
+_CODEX_TIER = {"claude-haiku-5-5": "gpt-6-luna", "claude-sonnet-5-5": "gpt-6.2-sol", "claude-opus-5-5": "gpt-6.2-astra"}
+CODEX_MODELS = {k: _CODEX_TIER[v] for k, v in MODELS.items()}
 
 
 def sync_agent(cfg: dict) -> str:
-    """"claude" (default) or "codex": which CLI runs the background sync steps (config "agent")."""
+    """"claude" (default) or "codex": which CLI runs the background steps (config "agent")."""
     return "codex" if str(cfg.get("agent") or "claude").strip().lower() == "codex" else "claude"
 
 
@@ -120,8 +123,13 @@ def effective_models(cfg: dict) -> dict[str, tuple[str, str]]:
     codex = sync_agent(cfg) == "codex"
     out = {}
     for k, v in MODELS.items():
-        if isinstance(over.get(k), str) and over[k].strip():
-            out[k] = (over[k], f"config {CONFIG}")
+        o = over.get(k)
+        # a Claude model id set for the Claude account does not carry over to Codex, nor the reverse
+        o = o.strip() if isinstance(o, str) else ""
+        fits = bool(o) and not ((o.startswith("claude-") or o in ("opus", "sonnet", "haiku", "fable")) if codex else
+                                o.startswith(("gpt-", "o3", "o4", "codex-")))
+        if fits:
+            out[k] = (o, f"config {CONFIG}")
         elif codex and k in CODEX_MODELS:
             out[k] = (CODEX_MODELS[k], "default for agent codex")
         else:
@@ -135,6 +143,10 @@ def cmd_models(args):
         print(f"{k}\t{m}\t{src}")
     for k in sorted(set(cfg.get("models") or {}) - set(MODELS)):
         print(f"# ignored: unknown key {k!r} in {CONFIG} (known: {', '.join(MODELS)})")
+    eff = effective_models(cfg)
+    for k, o in sorted((cfg.get("models") or {}).items()):
+        if k in MODELS and isinstance(o, str) and o.strip() and eff[k][0] != o.strip():
+            print(f"# ignored: {k} = {o!r} in {CONFIG} is not a model of the {sync_agent(cfg)} account")
 
 # ---------------------------------------------------------------- vault / io
 
@@ -470,7 +482,7 @@ def cmd_lint(args):
     stems = {p.stem for p, _, _ in all_pages}
     inbox = (vault / "inbox.md").read_text(encoding="utf-8") if (vault / "inbox.md").exists() else ""
     problems = 0
-    for old, new in OLD_FOLDERS.items():   # pages in the pre-2026-12-08 flat layout are not read by anything
+    for old, new in OLD_FOLDERS.items():   # pages in the flat layout used before 0.5.0 are not read by anything
         n = len(list((vault / old).glob("*.md"))) if (vault / old).is_dir() else 0
         if n:
             problems += 1
@@ -721,6 +733,32 @@ def cmd_topics(args):
 STATE = ".gleanings/state.json"
 
 
+def own_dir(vault: Path) -> Path:
+    """The last copy Gleanings itself wrote of each of its own records (job.json, sync-state, state.json), in the
+    vault's ignored .gleanings/init/ (a Codex conversation's sandbox can write the vault, not ~/.cache). After a
+    Codex agent step (Codex has no per-file deny rules) a record the step changed is put back to this copy, so a
+    write by Gleanings during the step (the user's stop, a mark, the sync) is kept."""
+    return vault / ".gleanings" / "init" / ".own"
+
+
+def _note_own(vault: Path, rel: str):
+    if sync_agent(read_config()) != "codex":   # only Codex agent steps put records back (Claude has deny rules)
+        return
+    try:
+        d = own_dir(vault)
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(vault / rel, d / rel.replace("/", "__"))
+    except OSError:
+        pass
+
+
+def own_write(vault: Path, rel: str, text: str):
+    f = vault / rel
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text, encoding="utf-8")
+    _note_own(vault, rel)
+
+
 def read_state(vault: Path) -> dict:
     f = vault / STATE
     return json.loads(f.read_text()) if f.exists() else {}
@@ -857,8 +895,7 @@ def cmd_inbox_remind(args):
     for _, k in named:
         counts[k] = counts.get(k, 0) + 1
     state["inbox_remind"] = {"date": today, "counts": {k: v for k, v in counts.items() if k in set(keys)}}
-    (vault / ".gleanings").mkdir(exist_ok=True)
-    (vault / STATE).write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    own_write(vault, STATE, json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def cmd_organized(args):
@@ -870,8 +907,7 @@ def cmd_organized(args):
         "entries": entry_count(all_pages),
         "topic_members": {t: st["rows"] for t, st in topic_stats(all_pages).items()},
     }
-    (vault / ".gleanings").mkdir(exist_ok=True)
-    (vault / STATE).write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    own_write(vault, STATE, json.dumps(state, ensure_ascii=False, indent=2))
     print(f"recorded organize state: {state['last_organize']['entries']} entries")
 
 
@@ -1011,7 +1047,15 @@ def cmd_done(args):
     cmd_index(args)
     with open(vault / "log.md", "a", encoding="utf-8") as f:
         f.write(f"- {now.strftime('%Y-%m-%d %H:%M:%S')} · {args.summary}\n")
-    git_commit(vault, args.summary)
+    try:
+        git_commit(vault, args.summary)
+    except subprocess.CalledProcessError:
+        # e.g. Codex's sandbox keeps .git read-only: the pages are written; the background sweep commits uncommitted
+        # vault changes once they are BUSY_MIN old ("committed (older uncommitted vault edits …)")
+        later = ("the background sync commits them on its next run after this conversation goes quiet"
+                 if read_config().get("auto_sync", True) else "auto sync is off, so run `gleanings.py done` again "
+                 "outside the sandbox (or `git commit` in the vault) to commit them")
+        print(f"not committed here (git could not write .git, e.g. in a sandbox); the pages are saved: {later}")
     due, new, need = organize_due(vault, list(pages(vault)))
     if due:
         print(f"ORGANIZE DUE: {new} new entries since last organize (threshold {need}) → run gleanings-organize now")
@@ -1024,8 +1068,6 @@ def cmd_done(args):
 HOME = Path(os.environ.get("GLEANINGS_SOURCES") or Path.home())   # $GLEANINGS_SOURCES: tests
 SRC_CLAUDE = HOME / ".claude" / "projects"
 SRC_CODEX = HOME / ".codex" / "sessions"
-SRC_CURSOR_AGENT = HOME / ".cursor" / "projects"
-SRC_CURSOR_IDE = HOME / "Library" / "Application Support" / "Cursor" / "User" / "globalStorage" / "state.vscdb"
 SYNC = ".gleanings/sync-state.json"
 NOISE_PREFIX = ("<command-", "<local-command", "<system-reminder>", "Caveat:", "Base directory for this skill",
                 "<task-notification", "Another Claude session sent a message", "[Request interrupted",
@@ -1037,9 +1079,6 @@ def clean_user(text: str) -> str | None:
     t = SYSREM_RE.sub("", text or "").strip()
     if not t or t.startswith(NOISE_PREFIX):
         return None
-    m = re.search(r"<user_query>\s*(.*?)\s*</user_query>", t, re.S)   # Cursor agent wraps the query
-    if m:
-        t = m.group(1).strip()
     return t or None
 
 
@@ -1144,44 +1183,6 @@ def read_codex(path: Path):
             yield pl["role"], d.get("timestamp", ""), txt.strip(), meta
 
 
-def read_cursor_agent(path: Path):
-    meta = {"cwd": path.parts[path.parts.index("projects") + 1] if "projects" in path.parts else None, "title": None}
-    ts = dt.datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="minutes")
-    with path.open(encoding="utf-8", errors="replace") as f:
-        lines = f.readlines()
-    for line in lines:
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        role = d.get("role")
-        if role not in ("user", "assistant"):
-            continue
-        txt = text_of((d.get("message") or {}).get("content"))
-        if role == "user":
-            txt = clean_user(txt)
-        if txt and txt.strip():
-            yield role, ts, txt.strip(), meta
-
-
-def read_cursor_ide(con, cid: str, data: dict):
-    meta = {"cwd": None, "title": data.get("name")}
-    for h in data.get("fullConversationHeadersOnly") or []:
-        row = con.execute("select value from cursorDiskKV where key=?", (f"bubbleId:{cid}:{h.get('bubbleId')}",)).fetchone()
-        if not row or not row[0]:
-            continue
-        try:
-            b = json.loads(row[0])
-        except ValueError:
-            continue
-        role = {1: "user", 2: "assistant"}.get(int(b.get("type") or h.get("type") or 0))
-        txt = b.get("text") or ""
-        if role == "user":
-            txt = clean_user(txt)
-        if role and txt and txt.strip():
-            yield role, b.get("createdAt") or h.get("createdAt") or "", txt.strip(), meta
-
-
 def iter_sessions():
     """Yield (session_id, source, path_or_db, message_iterator_factory)."""
     if SRC_CLAUDE.is_dir():
@@ -1191,24 +1192,6 @@ def iter_sessions():
         for p in sorted(list(SRC_CODEX.rglob("*.jsonl")) + list(SRC_CODEX.rglob("*.jsonl.zst"))):
             stem = p.name[:-len(".jsonl.zst")] if p.name.endswith(".jsonl.zst") else p.stem
             yield f"codex:{stem}", "codex", str(p), (lambda p=p: read_codex(p))
-    if SRC_CURSOR_AGENT.is_dir():
-        for p in sorted(SRC_CURSOR_AGENT.glob("*/agent-transcripts/**/*.jsonl")):
-            yield f"cursor-agent:{p.stem}", "cursor-agent", str(p), (lambda p=p: read_cursor_agent(p))
-    if SRC_CURSOR_IDE.exists():
-        import sqlite3
-        con = sqlite3.connect(f"file:{SRC_CURSOR_IDE}?mode=ro", uri=True)
-        try:   # callers read each session inside their loop, so the connection can close when the loop ends
-            for k, v in con.execute("select key, value from cursorDiskKV where key like 'composerData:%'"):
-                try:
-                    data = json.loads(v) if v else None
-                except ValueError:
-                    data = None
-                if not data or not data.get("fullConversationHeadersOnly"):
-                    continue
-                cid = k.split(":", 1)[1]
-                yield f"cursor-ide:{cid}", "cursor-ide", str(SRC_CURSOR_IDE), (lambda cid=cid, data=data: read_cursor_ide(con, cid, data))
-        finally:
-            con.close()
 
 
 def parse_since(s: str) -> dt.date:
@@ -1234,8 +1217,8 @@ TEMP_DIRS = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/",
 
 
 def collect(since: dt.date, only: str | None = None):
-    """Sessions active since `since`, de-duplicated: the same conversation stored by two Cursor stores,
-    or forked / resumed copies that share their first user message, are kept once (the longest)."""
+    """Sessions active since `since`, de-duplicated: forked / resumed copies that share their first user message
+    are kept once (the longest)."""
     found = []
     for sid, src, path, fn in iter_sessions():
         if only and sid != only and not sid.endswith(":" + only):
@@ -1257,10 +1240,8 @@ def collect(since: dt.date, only: str | None = None):
         return
     groups: dict[str, list] = {}
     for f in found:
-        uid = f[0].split(":", 1)[1]
         first = norm_text(next(m[2] for m in f[3] if m[0] == "user"))[:300]
-        key = uid if f[1].startswith("cursor") else first
-        groups.setdefault(key, []).append(f)
+        groups.setdefault(first, []).append(f)
     for g in groups.values():
         g.sort(key=lambda f: -sum(len(m[2]) for m in f[3]))
         keep = g[0]
@@ -1308,8 +1289,7 @@ def cmd_extract(args):
 def current_session() -> tuple[str, list] | None:
     """(session id, messages) of the conversation this command runs in. Claude Code sets CLAUDE_CODE_SESSION_ID for
     its tools (checked 2026-12-09): when it is set, only that session counts (not found → None, no guessing).
-    Otherwise Codex: the newest Codex session whose working folder is this folder, written in the last 15 minutes.
-    Cursor sessions cannot be told apart this way (cursor-agent keeps a project name, not a folder): None."""
+    Otherwise Codex: the newest Codex session whose working folder is this folder, written in the last 15 minutes."""
     env_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if env_id:
         msgs, _ = session_load(f"claude:{env_id}")
@@ -1335,7 +1315,7 @@ def mark_current(state: dict, from_text: str | None = None) -> str:
     cur = current_session()
     if not cur:
         return ("not marked: cannot tell which conversation this is (Claude Code: CLAUDE_CODE_SESSION_ID not set or "
-                "its file not found; Codex: no recent session in this folder; Cursor: not supported); the background "
+                "its file not found; Codex: no recent session in this folder); the background "
                 "sync may read this conversation again. To record it: `gleanings.py mark <session id> <message n>`")
     sid, msgs = cur
     s = state["sessions"].setdefault(sid, {})
@@ -1414,8 +1394,7 @@ def read_sync_state(vault: Path) -> dict:
 
 
 def write_sync_state(vault: Path, state: dict):
-    (vault / ".gleanings").mkdir(exist_ok=True)
-    (vault / SYNC).write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    own_write(vault, SYNC, json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def full_sid(sid: str, state: dict) -> str:
@@ -1571,12 +1550,18 @@ def scoped_cmd(cmd: list, vault: Path, *, tmp: Path | None, web: bool, read_skil
 #   shell). Checked 2026-12-08: `codex exec --strict-config -c allow_login_shell=false` loads (an unknown key fails:
 #   "unknown configuration field `…` in -c/--config override"). Without it the smoke run used `/bin/zsh -lc`, which
 #   reads the user's shell startup files.
-# EXPERIMENTAL backend: Codex can read any file on disk and send it to OpenAI's model; its commands run in the
-# sandbox but are not limited to gleanings.py. Web search is always off here.
+# Codex's sandbox does not limit which commands run or what is read; writes stay in the vault and the run's temp folder.
 CODEX_BASE = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
               "--ignore-rules", "-c", 'approval_policy="never"', "-c", "shell_environment_policy.ignore_default_excludes=false",
-              "-c", "allow_login_shell=false", "-c", 'web_search="disabled"']
-DEFAULT_CODEX_FILTER_CMD = CODEX_BASE + ["-s", "read-only"]
+              "-c", "allow_login_shell=false"]
+# a one-answer step (filter, pass 1 / 2, claims: the input is in the prompt): no web, no shell, no file or app
+# tools — `-s read-only` alone still lets Codex read any file (shell, view_image); feature names as listed by
+# `codex features list` on codex-cli 0.168 and 0.174
+CODEX_TOOL_FEATURES = ("shell_tool", "unified_exec", "view_image", "browser_use", "computer_use", "apps", "plugins",
+                       "image_generation")
+DEFAULT_CODEX_FILTER_CMD = CODEX_BASE + ["-s", "read-only", "-c", 'web_search="disabled"'] + \
+    [x for f in CODEX_TOOL_FEATURES for x in ("--disable", f)]
+DEFAULT_CODEX_NO_TOOLS = DEFAULT_CODEX_FILTER_CMD
 DEFAULT_CODEX_WRITE_CMD = list(CODEX_BASE)   # sandbox / writable roots / web added per run (codex_scoped)
 
 
@@ -1587,15 +1572,17 @@ def is_codex(cmd: list) -> bool:
 def codex_scoped(cmd: list, vault: Path, *, tmp: Path | None, web: bool) -> list:
     """A `codex exec` write step: workspace-write sandbox with the vault as working root (writable; its .git stays
     read-only), the run's temp folder as the only other writable root (/tmp and $TMPDIR excluded), no network for
-    commands, and no web search whatever `web` says (the Codex backend is experimental). A command that sets
-    its own sandbox is left as it is."""
+    commands; Codex's web search when `web` (as Claude's WebSearch / WebFetch). A command that sets its own sandbox
+    is left as it is."""
     cmd = list(cmd)
     if any(x in cmd for x in ("-s", "--sandbox", "--dangerously-bypass-approvals-and-sandbox")):
         return cmd
     cmd += ["-s", "workspace-write", "-C", str(vault),
             "-c", "sandbox_workspace_write.network_access=false",
             "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-            "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"]   # web_search="disabled": CODEX_BASE
+            "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"]
+    if not any("web_search" in x for x in cmd):
+        cmd += ["-c", 'web_search="live"' if web else 'web_search="disabled"']
     if tmp:
         cmd += ["--add-dir", str(tmp)]
     return cmd
@@ -1639,6 +1626,14 @@ def codex_result(stdout: str) -> dict | None:
         if t in ("turn.failed", "error"):
             failed += 1
     res["num_turns"] = completed
+    txt = res["result"].strip()
+    if txt.startswith("{"):   # --output-schema: the final message is the JSON answer (Claude: structured_output)
+        try:
+            so = json.loads(txt)
+            if isinstance(so, dict):
+                res["structured_output"] = so
+        except ValueError:
+            pass
     if failed and not completed:
         res["is_error"] = True
         # An API error before any work (no command, no file change, no message): mapped onto the fields env_error()
@@ -1664,6 +1659,26 @@ def agent_cmd(cmd: list, vault: Path, model: str, *, tmp: Path | None, web: bool
     # --model before the prompt also ends a variadic option such as --allowedTools
     return scoped_cmd(cmd, vault, tmp=tmp, web=web, read_skills=read_skills) + ["--model", model], \
         "--system-prompt-file" in cmd
+
+
+def codex_once(model: str, schema: str | None = None) -> list:
+    """A one-answer Codex step (no tools, no web): prompt on stdin, the answer constrained by `schema` (JSON Schema
+    text; --output-schema needs a file, kept in the temp folder under the schema's hash)."""
+    cmd = list(DEFAULT_CODEX_NO_TOOLS)
+    if schema:
+        cmd += ["--output-schema", schema_file(schema)]
+    return cmd + ["--model", model, "-"]
+
+
+def schema_file(schema: str) -> str:
+    """A JSON Schema as a file for `codex exec --output-schema`, in the user's temp folder (not the vault), named by
+    its hash and written whole (parallel calls)."""
+    f = Path(tempfile.gettempdir()) / f"gleanings-schema-{hashlib.sha1(schema.encode()).hexdigest()[:12]}.json"
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".gleanings-schema-")
+    with os.fdopen(fd, "w", encoding="utf-8") as h:
+        h.write(schema)
+    os.replace(tmp, f)
+    return str(f)
 
 
 WRITE_PAGES_CHARS = 40_000   # page texts in the bundle; pages beyond this are listed by path (the agent Reads them)
@@ -1702,16 +1717,15 @@ def due_sessions(vault: Path, state: dict, now: dt.datetime, idle_min: int):
             firsts.setdefault(v["first"], []).append(k)
     new_due = {}   # first-message hash -> sessions new to the sweep that are due now (see the end)
     for sid, src, path, fn in iter_sessions():
-        if src != "cursor-ide":
-            try:
-                mtime = dt.datetime.fromtimestamp(os.stat(path).st_mtime)
-            except OSError:
-                continue
-            if mtime < since or now - mtime < dt.timedelta(minutes=idle_min):
-                continue
-            rec = state["sessions"].get(sid, {})
-            if rec.get("mtime") == mtime.isoformat(timespec="seconds") and "processed" in rec:
-                continue   # file unchanged since we last looked
+        try:
+            mtime = dt.datetime.fromtimestamp(os.stat(path).st_mtime)
+        except OSError:
+            continue
+        if mtime < since or now - mtime < dt.timedelta(minutes=idle_min):
+            continue
+        rec = state["sessions"].get(sid, {})
+        if rec.get("mtime") == mtime.isoformat(timespec="seconds") and "processed" in rec:
+            continue   # file unchanged since we last looked
         msgs, meta = load_session(fn, full_ts=True)
         if not any(m[0] == "user" for m in msgs):
             continue
@@ -1720,9 +1734,6 @@ def due_sessions(vault: Path, state: dict, now: dt.datetime, idle_min: int):
             continue
         stamps = [_ts(m[1]) for m in msgs]
         last = max((t for t in stamps if t), default=None)
-        if src == "cursor-ide":
-            if not last or last < since or now - last < dt.timedelta(minutes=idle_min):
-                continue
         rec = state["sessions"].get(sid)
         first = hashlib.sha1(norm_text(next(m[2] for m in msgs if m[0] == "user"))[:300].encode()).hexdigest()[:12]
         if rec is None:
@@ -1753,7 +1764,7 @@ def due_sessions(vault: Path, state: dict, now: dt.datetime, idle_min: int):
         info = {"sid": sid, "attached": True, "new": is_new, "start": rec.get("processed", 0) + 1,
                 "skip": skip,
                 "total": len(msgs), "last": last.isoformat(timespec="minutes") if last else "", "first": first,
-                "mtime": None if src == "cursor-ide" else dt.datetime.fromtimestamp(os.stat(path).st_mtime).isoformat(timespec="seconds")}
+                "mtime": mtime.isoformat(timespec="seconds")}
         new_users = [i for i, m in enumerate(msgs, 1)
                      if i >= info["start"] and m[0] == "user" and not in_ranges(i, skip)]
         if len(new_users) > WINDOW_USERS:
@@ -1834,7 +1845,7 @@ def cmd_sweep(args):
             write_sync_state(vault, state)
             print(f"resumed (was paused since {q['at']}: {q['why']})")
             if not q.get("guessed"):   # a guessed end is only a retry: say nothing until the quota really has reset
-                notify(f"Sync continues (paused since {q['at'][11:16]}: {q['why']})")
+                tell(vault, "Sync continues (it was paused at {at})", "同步已继续（{at} 起暂停过）", at=q["at"][11:16])
     if "sync_since" not in state and args.filter_only:
         print("no sweep has run yet: run `gleanings.py sweep` first (--filter-only records nothing)")
         return
@@ -1851,7 +1862,8 @@ def cmd_sweep(args):
             if args.run and state.get("key_missing_notice") != now.date().isoformat():   # one notice a day
                 state["key_missing_notice"] = now.date().isoformat()
                 write_sync_state(vault, state)
-                notify("Sync is not running: no API key saved. Ask your agent to set up Gleanings")
+                tell(vault, "Sync is not running: no API key saved. Ask your agent to set up Gleanings",
+                     "同步没有运行：没有保存 API key。让你的 agent 设置 Gleanings")
             return
         if spend_check(cfg):
             if building:   # the daily cap is the sync's; the first build has its own cap: only the sync waits
@@ -1930,10 +1942,12 @@ def pause_for_quota(vault: Path, why: str):
                              "until": until.isoformat(timespec="seconds"), **({"guessed": True} if guessed else {})}
     when = until.strftime("%H:%M") if until.date() == now.date() else until.strftime("%m-%d %H:%M")
     if not guessed:
-        notify(f"Sync paused until {when}: {why}")
+        tell(vault, "Sync paused until {when}: {why}. It continues by itself", "同步暂停到 {when}：{why}。到时自动继续",
+             when=when, why=why)
     elif state.get("guessed_pause_notice") != now.date().isoformat():   # retried hourly: one notice a day
         state["guessed_pause_notice"] = now.date().isoformat()
-        notify(f"Sync paused: {why}. Reset time unknown; trying again every hour")
+        tell(vault, "Sync paused: {why}. Reset time unknown; trying again every hour",
+             "同步暂停：{why}。不知道什么时候恢复，每小时再试一次", why=why)
     write_sync_state(vault, state)
     if not (vault / ".git").exists():
         with open(vault / "log.md", "a", encoding="utf-8") as f:
@@ -2434,6 +2448,84 @@ def rate_limit_info(stdout: str) -> dict | None:
     return info
 
 
+CODEX_QUOTA_TTL = 60   # seconds a Codex rate-limit reading is reused (parallel steps finish close together)
+_CODEX_Q = {"at": 0.0, "info": None}
+
+
+def codex_rate_info(env: dict | None = None) -> dict | None:
+    """The Codex login's plan windows, read without a model call through `codex app-server` (JSON-RPC on stdio,
+    method account/rateLimits/read; checked 2026-12-11, CLI 0.168.0: primary = 300 min, secondary = 10080 min,
+    usedPercent 0–100, resetsAt epoch seconds), in the shape of Claude's rate_limit_info so quota_why /
+    quota_resume_at read both. None if it cannot be read (the step itself is not affected)."""
+    with _QUOTA_LOCK:
+        if time.time() - _CODEX_Q["at"] < CODEX_QUOTA_TTL:
+            return _CODEX_Q["info"]
+    info = None
+    try:
+        argv, env = cli_call(["codex", "app-server"], env)
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        try:
+            msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                     "params": {"clientInfo": {"name": "gleanings", "version": "1"}}},
+                    {"jsonrpc": "2.0", "method": "initialized"},
+                    {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read"}]
+            p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs).encode())
+            p.stdin.flush()
+            import selectors
+            fd = p.stdout.fileno()
+            sel = selectors.DefaultSelector()
+            sel.register(fd, selectors.EVENT_READ)
+            buf, done = b"", False
+            end = time.time() + 20
+            # read the pipe itself (no buffered readline: two replies in one chunk would leave the second unseen
+            # by select); a silent app server must not hold the sweep: wait at most 20 s in all
+            while not done and time.time() < end:
+                if not sel.select(timeout=max(0.0, end - time.time())):
+                    break
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf and not done:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict) and d.get("id") == 2:
+                        info = _codex_windows((d.get("result") or {}))
+                        done = True
+        finally:
+            p.kill()
+            p.wait(timeout=5)
+            for f in (p.stdin, p.stdout):
+                try:
+                    f.close()
+                except OSError:
+                    pass
+    except (OSError, subprocess.SubprocessError, ValueError):
+        info = None
+    with _QUOTA_LOCK:
+        _CODEX_Q.update(at=time.time(), info=info)
+    return info
+
+
+def _codex_windows(r: dict) -> dict | None:
+    rl = r.get("rateLimits") or {}
+    names = {300: "five_hour", 10080: "seven_day"}
+    wins = {}
+    for w in (rl.get("primary"), rl.get("secondary")):
+        if isinstance(w, dict) and isinstance(w.get("usedPercent"), (int, float)):
+            mins = w.get("windowDurationMins")
+            wins[names.get(mins, f"{mins or 'other'}_min")] = {"utilization": w["usedPercent"] / 100, "resetsAt": w.get("resetsAt")}
+    if not wins:
+        return None
+    if r.get("ordinaryUsageAllowed") is False or rl.get("rateLimitReachedType"):   # a limit is reached: stop
+        full = max(wins.values(), key=lambda w: w["utilization"])
+        full["utilization"] = max(full["utilization"], 1.0)
+    return {"unifiedWindows": wins}
+
+
 def quota_why(info: dict | None, cfg: dict) -> str | None:
     """Why to stop after a call with this rate-limit info: a plan window at or past the line, or credits in use."""
     if not info:
@@ -2490,6 +2582,52 @@ def notify(text: str):
         pass
 
 
+_WINDOW_WORDS = {"five_hour": ("5-hour", "5 小时"), "seven_day": ("weekly", "每周")}
+
+
+def plain_why(why: str, zh: bool, who: str = "Claude") -> str:
+    """A stop reason (quota_why / spend_check) in words for a notification: no window names or stop lines."""
+    m = re.match(r"(\w+) quota at (\d+%)", why)
+    if m:
+        en_w, zh_w = _WINDOW_WORDS.get(m.group(1), ("", ""))
+        return (f"{who} {zh_w}用量已到 {m.group(2)}" if zh else
+                f"your {who} {en_w + ' ' if en_w else ''}usage is at {m.group(2)}")
+    if why.startswith("usage credits are being used"):
+        return ("Claude 套餐用量已满，Gleanings 不花额外的 credits" if zh else
+                "your Claude plan's usage is used up, and Gleanings does not spend extra credits")
+    m = re.match(r"(daily|first-build) spending cap reached \(\$([\d.]+) of \$([\d.]+)", why)
+    if m:   # the notice already says whether it is the sync or the first build
+        day = m.group(1) == "daily"
+        return (f"{'今天的' if day else ''}花费已到上限（{m.group(2)} / {m.group(3)} 美元）" if zh else
+                f"{'today' if day else 'the'}'s spending cap is reached (${m.group(2)} of ${m.group(3)})".replace("the's", "the"))
+    return why
+
+
+def notice_zh(vault: Path) -> bool:
+    """Notices in Chinese? The vault's language; with no pages yet (first build), the language of its findings.
+    Never fails (a notice must not break a sweep): unknown → English."""
+    try:
+        if vault_lang(vault) == "zh":
+            return True
+        if any(True for _ in pages(vault)):
+            return False
+        for f in sorted((init_dir(vault) / "findings").glob("*.md"))[:3]:
+            letters = re.findall(r"[A-Za-z\u4e00-\u9fff]", f.read_text(encoding="utf-8", errors="ignore")[:4000])
+            if letters and sum(1 for c in letters if c >= "\u4e00") >= 0.3 * len(letters):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def tell(vault: Path, en: str, zh: str, **kw):
+    """notify() in the vault's language (notice_zh); a `why` keyword is put into words first (plain_why)."""
+    z = notice_zh(vault)
+    if "why" in kw:
+        kw["why"] = plain_why(kw["why"], z, "Codex" if sync_agent(read_config()) == "codex" else "Claude")
+    notify((zh if z else en).format(**kw))
+
+
 def quota_stopped() -> str | None:
     with _QUOTA_LOCK:
         return _QUOTA["why"]
@@ -2500,12 +2638,27 @@ def quota_stopped() -> str | None:
 CLI_DIRS = ("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin")
 
 
+def cli_call(cmd: list, env: dict | None) -> tuple[list, dict | None]:
+    """resolve_cli, and the CLI's own folder first on the PATH it runs with (an npm-installed `codex` is a
+    `#!/usr/bin/env node` script: node sits in the same folder under Homebrew and nvm)."""
+    full = resolve_cli(cmd, env or os.environ)
+    if full and cmd and full[0] != cmd[0] and full[0].startswith("/"):
+        base = dict(env if env is not None else os.environ)
+        base["PATH"] = str(Path(full[0]).parent) + (":" + base["PATH"] if base.get("PATH") else "")
+        return full, base
+    return full, env
+
+
 def resolve_cli(cmd: list, env: dict) -> list:
-    """`claude` not on the PATH it runs with → the first executable claude in CLI_DIRS; anything else unchanged."""
-    if not cmd or cmd[0] != "claude" or shutil.which("claude", path=env.get("PATH", "")):
+    """`claude` / `codex` not on the PATH it runs with → the first executable one in CLI_DIRS (a launchd job written
+    before the user switched to Codex has only claude's folder); anything else unchanged."""
+    if not cmd or cmd[0] not in ("claude", "codex") or shutil.which(cmd[0], path=(env or {}).get("PATH", "")):
         return cmd
+    known = str(read_config().get(f"{cmd[0]}_bin") or "")   # where `setup backend` found it
+    if known and os.path.isfile(known) and os.access(known, os.X_OK):
+        return [known] + list(cmd[1:])
     for d in CLI_DIRS:
-        p = Path(d).expanduser() / "claude"
+        p = Path(d).expanduser() / cmd[0]
         if p.is_file() and os.access(p, os.X_OK):
             return [str(p)] + list(cmd[1:])
     return cmd
@@ -2521,7 +2674,8 @@ def run_step(cmd: list, *, arg: str | None = None, stdin: str | None = None, cwd
     t0 = time.time()
     deferred = None
     try:
-        r = subprocess.run(resolve_cli(cmd, env) + ([arg] if arg is not None else []), input=stdin, cwd=cwd, env=env,
+        argv, run_env = cli_call(cmd, env)
+        r = subprocess.run(argv + ([arg] if arg is not None else []), input=stdin, cwd=cwd, env=run_env,
                            capture_output=True, text=True, timeout=timeout)
         out, ok, why = r.stdout, r.returncode == 0, f"exit {r.returncode}"
     except subprocess.TimeoutExpired:
@@ -2534,6 +2688,11 @@ def run_step(cmd: list, *, arg: str | None = None, stdin: str | None = None, cwd
         save.write_text(out, encoding="utf-8")
     res = cli_result(out) if out else {}
     info_q = rate_limit_info(out) if out else None
+    if is_codex(cmd) and deferred is None:   # Codex's event stream has no rate limits: ask the app server
+        if not ok:   # a failed step may have hit the limit: a fresh reading, not the reused one
+            with _QUOTA_LOCK:
+                _CODEX_Q["at"] = 0.0
+        info_q = codex_rate_info(env)
     cfg_q = read_config()
     why_q = quota_why(info_q, cfg_q) if info_q and auth_mode(cfg_q) != "key" else None   # no plan windows with a key
     if why_q:
@@ -2552,6 +2711,8 @@ def run_step(cmd: list, *, arg: str | None = None, stdin: str | None = None, cwd
         kind = env_error(res)
         if kind:
             deferred = f"CLI error: {kind}"
+        elif why_q:   # failed past the quota line (Codex words its limit error in ways env_error may not know)
+            deferred = f"quota line: {why_q}"
     return ok, why, res, round(time.time() - t0, 1), deferred
 
 
@@ -2565,12 +2726,8 @@ def run_filter(vault: Path, d: dict, cfg: dict, model: str, env: dict, save: Pat
     codex = sync_agent(cfg) == "codex"
     cmd = list(cfg.get("filter_cmd") or (DEFAULT_CODEX_FILTER_CMD if codex else DEFAULT_FILTER_CMD))
     if is_codex(cmd):
-        # Codex: filter.md goes in the prompt; the answer is constrained by the same schema (--output-schema needs a
-        # file; .gleanings/runs/ is git-ignored)
-        schema = vault / RUN_DIR / "filter-schema.json"
-        schema.parent.mkdir(parents=True, exist_ok=True)
-        schema.write_text(FILTER_SCHEMA, encoding="utf-8")
-        cmd += ([] if "--output-schema" in cmd else ["--output-schema", str(schema)]) + ["--model", model, "-"]
+        # Codex: filter.md goes in the prompt; the answer is constrained by the same schema (a file outside the vault)
+        cmd += ([] if "--output-schema" in cmd else ["--output-schema", schema_file(FILTER_SCHEMA)]) + ["--model", model, "-"]
     else:
         cmd += ["--model", model]
     # a command that loads filter.md as its system prompt gets only the messages; others (Codex, stubs) get both
@@ -2755,6 +2912,8 @@ class KeyMissing(Exception):
 
 
 def auth_mode(cfg: dict) -> str:
+    if sync_agent(cfg) == "codex":   # Codex runs on its own login; the Anthropic key / env are Claude's
+        return "login"
     v = str(cfg.get("auth") or "login").strip().lower()
     return v if v in AUTH_MODES else "login"
 
@@ -3354,9 +3513,12 @@ def check_claims(raw: list, msgs: list, kmap: dict[int, int], cur: set[int], sid
     return kept, dropped
 
 
-def _claims_cmd(cfg: dict, key: str, default: list, prompt_file: Path, model: str, text: str) -> tuple[list, str]:
+def _claims_cmd(cfg: dict, key: str, default: list, prompt_file: Path, model: str, text: str,
+                schema: str | None = None) -> tuple[list, str]:
     """Command and stdin of one claims call: --model always passed; a command without --system-prompt-file
-    (stubs, another CLI) gets the prompt file in front of the data."""
+    (stubs, another CLI, Codex) gets the prompt file in front of the data."""
+    if sync_agent(cfg) == "codex" and not cfg.get(key):
+        return codex_once(model, schema), prompt_file.read_text(encoding="utf-8") + "\n\n" + text
     cmd = list(cfg.get(key) or default) + ["--model", model]
     stdin = text if "--system-prompt-file" in cmd else prompt_file.read_text(encoding="utf-8") + "\n\n" + text
     return cmd, stdin
@@ -3392,7 +3554,7 @@ def cmd_claims_extract(args):
         text, kmap = extract_input(msgs, *w)
         if quota_stopped():   # no new call past the quota line (calls already running finish)
             return kmap, (False, "skipped: quota", {}, 0.0, None)
-        cmd, stdin = _claims_cmd(cfg, "extract_cmd", DEFAULT_EXTRACT_CMD, EXTRACT_PROMPT, model, text)
+        cmd, stdin = _claims_cmd(cfg, "extract_cmd", DEFAULT_EXTRACT_CMD, EXTRACT_PROMPT, model, text, EXTRACT_SCHEMA)
         return kmap, run_step(cmd, stdin=stdin, cwd=work, env=env, timeout=CLAIMS_TIMEOUT)
 
     try:
@@ -3944,7 +4106,7 @@ def cmd_claims_verify_page(args):
     def one(b):
         if quota_stopped():   # no new call past the quota line
             return False, "skipped: quota", {}, 0.0, None
-        cmd, stdin = _claims_cmd(cfg, "verify_cmd", DEFAULT_VERIFY_CMD, VERIFY_PROMPT, model, verify_input(b))
+        cmd, stdin = _claims_cmd(cfg, "verify_cmd", DEFAULT_VERIFY_CMD, VERIFY_PROMPT, model, verify_input(b), VERIFY_SCHEMA)
         return run_step(cmd, stdin=stdin, cwd=work, env=env, timeout=CLAIMS_TIMEOUT)
 
     try:
@@ -4043,6 +4205,11 @@ INIT_DENY_PROPOSAL = (".gleanings/init/job.json", ".gleanings/sync-state.json", 
                       "CLAUDE.md")
 
 
+# what a first-build agent step must not change (Claude: deny rules, INIT_DENY_*; Codex: restored after the step)
+CODEX_KEEP = (".gleanings/init/job.json", ".gleanings/sync-state.json", ".gleanings/state.json",
+              ".gleanings/init/plan.md", "AGENTS.md", "CLAUDE.md", ".gitignore")
+
+
 class InitStop(Exception):
     """The build stops here for now (time budget, quota line, cap, the user's stop): no try is counted."""
 
@@ -4072,6 +4239,7 @@ def write_job(vault: Path, job: dict):
     tmp = d / f".job.{os.getpid()}.tmp"
     tmp.write_text(json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, d / "job.json")
+    _note_own(vault, ".gleanings/init/job.json")
 
 
 def save_job(vault: Path, job: dict):
@@ -4140,7 +4308,8 @@ def validate_build(vault: Path) -> tuple[list, list]:
             probs.append(f"{path}: listed twice")
             continue
         seen.add(path)
-        sess = [str(s) for s in p.get("sessions") or []]
+        # an id as the file name gives it ("claude_<id>") or with its source ("codex:<id>") is the same conversation
+        sess = [re.sub(r"^(claude|codex)[_:]", "", str(s)) for s in p.get("sessions") or []]
         missing = [s for s in sess if not _session_file(full, s)]
         if missing:
             probs.append(f"{path}: session(s) not found among the conversations read: {', '.join(missing)}")
@@ -4200,24 +4369,60 @@ def _heartbeat(lock: Path | None):
 
 
 def init_call(vault: Path, cfg: dict, key: str, default: list, model: str, prompt: str, *, agent: bool,
-              deny: tuple = INIT_DENY_PAGES, extra_read: tuple = ()) -> tuple[str, str, dict]:
+              deny: tuple = INIT_DENY_PAGES, extra_read: tuple = (), schema: str | None = None) -> tuple[str, str, dict]:
     """One background build call → ("ok" | "failed" | "stopped", why, CLI result). "stopped": the environment
     (network, overload, auth, CLI missing) or a quota line — not the step's fault, no try is counted.
     agent: tools scoped to the vault (Read also the skills and the work folder), Bash only gleanings.py, web on."""
-    cmd = list(cfg.get(key) or default) + ["--model", model]
-    if agent:
-        cmd = scoped_cmd(cmd, vault, tmp=init_work(vault), web=True, read_skills=True, extra_read=extra_read,
-                         deny_edit=deny)
+    if sync_agent(cfg) == "codex" and not cfg.get(key):
+        # Codex: one answer in a read-only sandbox, or an agent in the vault's sandbox (the work folder writable too,
+        # web search on); Codex has no per-file deny rules — the build checks the result (lint, check-page)
+        cmd = (codex_scoped(list(CODEX_BASE), vault, tmp=init_work(vault), web=True) + ["--model", model, "-"]
+               if agent else codex_once(model, schema))
+    else:
+        cmd = list(cfg.get(key) or default) + ["--model", model]
+        if agent:
+            cmd = scoped_cmd(cmd, vault, tmp=init_work(vault), web=True, read_skills=True, extra_read=extra_read,
+                             deny_edit=deny)
     run = vault / RUN_DIR
     run.mkdir(parents=True, exist_ok=True)
-    ok, why, res, _, deferred = run_step(cmd, stdin=prompt, cwd=run, env=_step_env(vault, cfg),
-                                         timeout=INIT_STEP_TIMEOUT)
+    # Codex has no per-file deny rules: Gleanings' own records are put back as they were after its agent steps
+    keep = list(CODEX_KEEP)
+    fdir = init_dir(vault) / "findings"
+    found_before = {str(f.relative_to(vault)) for f in fdir.rglob("*") if f.is_file()} if fdir.is_dir() else set()
+    keep += sorted(found_before)   # findings: written only by pass 2 (Claude: denied in the proposal and page steps)
+    if deny == INIT_DENY_PAGES:   # page steps: like Claude's deny of .gleanings/**, the proposal too
+        keep += [".gleanings/init/build.json", ".gleanings/init/proposal.md"]
+    kept = {x: ((vault / x).read_bytes() if (vault / x).is_file() else None)
+            for x in keep} if agent and is_codex(cmd) else {}
+    began = time.time()
+    try:
+        ok, why, res, _, deferred = run_step(cmd, stdin=prompt, cwd=run, env=_step_env(vault, cfg),
+                                             timeout=INIT_STEP_TIMEOUT)
+    finally:
+        for x, b in kept.items():
+            f = vault / x
+            mine = own_dir(vault) / x.replace("/", "__")
+            try:   # Gleanings wrote it during the step (a stop, a mark, the sync): that write is the one to keep
+                if mine.is_file() and mine.stat().st_mtime >= began - 1:
+                    b = mine.read_bytes()
+            except OSError:
+                pass
+            now = f.read_bytes() if f.is_file() else None
+            if now != b:
+                if b is None:
+                    f.unlink(missing_ok=True)
+                else:
+                    f.write_bytes(b)
+        if kept and fdir.is_dir():   # a findings file the agent added
+            for f in fdir.rglob("*"):
+                if f.is_file() and str(f.relative_to(vault)) not in found_before:
+                    f.unlink(missing_ok=True)
     if deferred:
         return "stopped", deferred, res
     return ("ok" if ok else "failed"), why, res
 
 
-def _init_stopping(job: dict) -> bool:
+def _init_stopping(vault: Path, job: dict) -> bool:
     """A quota line (login) stops here and pauses the sweep; the first-build cap (API key) stops only the build."""
     why = quota_stopped()
     if why and "first-build spending cap" in why:
@@ -4225,7 +4430,8 @@ def _init_stopping(job: dict) -> bool:
             _QUOTA["why"] = _QUOTA["until"] = None
         if job.get("cap_notice") != why:
             job["cap_notice"] = why
-            notify(f"First build paused: {why}. Ask your agent to raise the cap to continue")
+            tell(vault, "First build paused: {why}. Ask your agent to raise the cap to continue",
+                 "首次建库暂停：{why}。让你的 agent 提高上限就能继续", why=why)
         return True
     return bool(why)
 
@@ -4240,7 +4446,7 @@ def init_job_tick(vault: Path, lock: Path | None, deadline: float):
     _SPEND["kind"] = "init"
     beat = _heartbeat(lock)
     try:
-        if spend_check(cfg) and _init_stopping(job):
+        if spend_check(cfg) and _init_stopping(vault, job):
             save_job(vault, job)
             return
         job.pop("cap_notice", None)
@@ -4249,7 +4455,7 @@ def init_job_tick(vault: Path, lock: Path | None, deadline: float):
         if job.get("stage") == "building":
             init_building(vault, job, cfg, deadline)
         if quota_stopped():
-            _init_stopping(job)   # the first-build cap stops only the build (a quota line stays: the sweep pauses)
+            _init_stopping(vault, job)   # the first-build cap stops only the build (a quota line stays: the sweep pauses)
         save_job(vault, job)
     except InitStop:
         if read_job(vault).get("stage") == "stopped":
@@ -4321,7 +4527,8 @@ def init_reading(vault: Path, job: dict, cfg: dict, deadline: float):
             return batch, ("skipped", "", {})
         text = "\n\n".join(f.read_text(encoding="utf-8") for f in batch)
         prompt = (INIT_PROMPTS / "pass1.md").read_text(encoding="utf-8") + "\n\n" + rules1 + "\n\n" + text
-        return batch, init_call(vault, cfg, "pass1_cmd", DEFAULT_PASS1_CMD, models["init_pass1"], prompt, agent=False)
+        return batch, init_call(vault, cfg, "pass1_cmd", DEFAULT_PASS1_CMD, models["init_pass1"], prompt, agent=False,
+                                schema=PASS1_SCHEMA)
 
     with cf.ThreadPoolExecutor(max_workers=parallel) as ex:
         for batch, (st, why, res) in ex.map(p1, batches):
@@ -4388,7 +4595,7 @@ def init_reading(vault: Path, job: dict, cfg: dict, deadline: float):
     if (job.get("proposal_tries") or 0) >= PAGE_TRIES:
         return
     prompt = (INIT_PROMPTS / "proposal.md").read_text(encoding="utf-8").format(
-        vault=vault, py=GLEANINGS_SCRIPT, skill=INIT_SKILL, rules=INIT_RULES, init=d)
+        vault=vault, py=GLEANINGS_SCRIPT, skill=INIT_SKILL, rules=INIT_RULES, init=d, full=init_work(vault) / "full")
     st, why, res = init_call(vault, cfg, "init_agent_cmd", DEFAULT_INIT_AGENT_CMD, models["init_merge"], prompt,
                              agent=True, deny=INIT_DENY_PROPOSAL)
     _add_cost(job, res)
@@ -4399,7 +4606,8 @@ def init_reading(vault: Path, job: dict, cfg: dict, deadline: float):
         job["proposal_tries"] = (job.get("proposal_tries") or 0) + 1
         job["proposal_problem"] = why if st != "ok" else "; ".join(probs[:5]) or "proposal.md missing"
         if job["proposal_tries"] >= PAGE_TRIES:
-            notify("First build: the proposal could not be written. Ask your agent about the build status")
+            tell(vault, "First build: the proposal could not be written. Ask your agent about the build status",
+                 "首次建库：提议没能写出来。问你的 agent 建库进度")
         return
     job.update(stage="proposal", proposal_at=dt.datetime.now().isoformat(timespec="seconds"))
     job.pop("proposal_problem", None)
@@ -4418,7 +4626,8 @@ def init_reading(vault: Path, job: dict, cfg: dict, deadline: float):
             commit_files(vault, "init: proposal ready", {"inbox.md"})
         except (GitBusy, subprocess.CalledProcessError):
             pass
-    notify("First build: the proposal is ready. Tell your agent \"show the build proposal\"")
+    tell(vault, "First build: the proposal is ready. Tell your agent \"show the build proposal\"",
+         "首次建库：提议已写好。跟你的 agent 说\u201c看看建库提议\u201d")
 
 
 def _split_messages(text: str, size: int) -> list[str]:
@@ -4485,7 +4694,7 @@ def init_building(vault: Path, job: dict, cfg: dict, deadline: float):
     for page in pages_:
         if page["status"] != "todo":
             continue
-        if not _go_on(job, deadline) or _init_stopping(job):
+        if not _go_on(job, deadline) or _init_stopping(vault, job):
             return
         if prepare_vault(vault) == "busy":   # the user is editing the vault: next run
             return
@@ -4523,7 +4732,7 @@ def init_building(vault: Path, job: dict, cfg: dict, deadline: float):
                 if page["tries"] >= PAGE_TRIES:
                     page["status"] = "failed"
         save_job(vault, job)
-        if st == "stopped" or _init_stopping(job):
+        if st == "stopped" or _init_stopping(vault, job):
             return
     if any(p["status"] == "todo" for p in pages_):
         return
@@ -4667,8 +4876,11 @@ def init_finish(vault, job, cfg, models, deadline):
         pass
     job.update(stage="done", finished=dt.datetime.now().isoformat(timespec="seconds"))
     save_job(vault, job)
-    notify(f"First build done: {len(built)} pages" + (f", {len(failed)} not built" if failed else "") +
-           (f", about ${job.get('cost_usd', 0):.2f} at API prices" if auth_mode(cfg) == "key" else ""))
+    key = auth_mode(cfg) == "key"
+    tell(vault, "First build done: {n} pages" + (", {f} not built" if failed else "") +
+         (", about ${c:.2f} at API prices" if key else ""),
+         "首次建库完成：{n} 页" + ("，{f} 页没建成" if failed else "") + ("，按 API 价格约 {c:.2f} 美元" if key else ""),
+         n=len(built), f=len(failed), c=job.get("cost_usd", 0))
     shutil.rmtree(init_work(vault), ignore_errors=True)   # raw text and quotes are not kept (SKILL §5 step 6)
 
 
@@ -4845,6 +5057,9 @@ def setup_lines(cfg: dict) -> list:
                    ("" if saved else " — NO KEY SAVED: the sync does not run (`setup key`)"))
     elif mode == "env":
         out.append("background model account: the API variables in the environment (no spending cap)")
+    elif sync_agent(cfg) == "codex":
+        out.append(f"background model account: your Codex login (your ChatGPT plan's quota; pauses at "
+                   f"{float(cfg.get('quota_stop_at', QUOTA_STOP_AT)):.0%} and continues after the reset)")
     else:
         out.append(f"background model account: your Claude Code login (your plan's quota; pauses at "
                    f"{float(cfg.get('quota_stop_at', QUOTA_STOP_AT)):.0%} and continues after the reset)")
@@ -4860,20 +5075,26 @@ def setup_lines(cfg: dict) -> list:
     return out
 
 
-def end_cap_pause(cfg: dict) -> str | None:
+def end_cap_pause(cfg: dict, account_changed: bool = False) -> str | None:
     """A sync paused at a spending cap ends when the user raises the cap or changes the account (the next sweep
-    checks the cap again). Returns the pause's reason if one was ended."""
+    checks the cap again); a pause at a plan's quota line ends when the account changes (it was the other
+    account's quota). Returns the pause's reason if one was ended."""
     vault = cfg.get("vault") or os.environ.get("GLEANINGS_VAULT")
     if not vault or not (Path(vault).expanduser() / ".gleanings").is_dir():
         return None
     vault = Path(vault).expanduser()
     state = read_sync_state(vault)
     q = state.get("quota_paused") or {}
-    if "spending cap" not in str(q.get("why")):
+    if not q or ("spending cap" not in str(q.get("why")) and not account_changed):
         return None
     state.pop("quota_paused")
     write_sync_state(vault, state)
     return q["why"]
+
+
+def pause_over(why: str) -> str:
+    return ("the pause at the spending cap is over: the sync continues at its next check" if "spending cap" in why
+            else "the pause at the previous account's quota is over: the sync continues at its next check")
 
 
 def cmd_setup(args):
@@ -4884,15 +5105,22 @@ def cmd_setup(args):
         write_config(cfg)
         print(f"auto sync turned {args.state}")
     elif what == "backend":
-        if args.mode == "key" and sync_agent(cfg) == "codex":
-            sys.exit('the background runs on Codex ("agent": "codex"); an Anthropic API key is used only with Claude')
         if args.mode == "key" and not keychain_get():
             sys.exit("no API key saved yet: `gleanings.py setup key` saves one and switches to it")
-        cfg["auth"] = args.mode
+        cli = "codex" if args.mode == "codex" else "claude"
+        found = shutil.which(cli) or resolve_cli([cli], dict(os.environ))[0]
+        if not found.startswith("/"):
+            sys.exit(f"the {cli} command is not installed (or not found): install it and log in first")
+        before = (sync_agent(cfg), auth_mode(cfg))
+        cfg["agent"] = "codex" if args.mode == "codex" else "claude"
+        cfg["auth"] = "key" if args.mode == "key" else "login"
+        cfg[f"{cli}_bin"] = os.path.abspath(found)   # not resolved: an npm link's folder has node   # the background job's PATH may not have its folder
         write_config(cfg)
-        print("the background now uses " + ("your Anthropic API key" if args.mode == "key" else "your Claude Code login"))
-        if end_cap_pause(cfg):
-            print("the pause at the spending cap is over: the sync continues at its next check")
+        print("the background now uses " + {"key": "your Anthropic API key", "codex": "your Codex login",
+                                            "login": "your Claude Code login"}[args.mode])
+        ended = end_cap_pause(cfg, account_changed=(sync_agent(cfg), auth_mode(cfg)) != before)
+        if ended:
+            print(pause_over(ended))
     elif what == "caps":
         for flag, key in (("daily", "daily_cap_usd"), ("init", "init_cap_usd")):
             v = getattr(args, flag)
@@ -4914,10 +5142,8 @@ def cmd_setup(args):
                 cfg["auth"] = "login"
                 write_config(cfg)
             print(("API key deleted from the Keychain" if gone else "no API key was saved") +
-                  "; the background uses your Claude Code login")
+                  "; the background uses your " + ("Codex" if sync_agent(cfg) == "codex" else "Claude Code") + " login")
             return
-        if sync_agent(cfg) == "codex":
-            sys.exit('the background runs on Codex ("agent": "codex"); an Anthropic API key is used only with Claude')
         if args.from_env:
             key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
             if not key:
@@ -4938,10 +5164,21 @@ def cmd_setup(args):
             sys.exit(f"Anthropic did not accept this key ({why}); nothing saved")
         if not keychain_set(key):
             sys.exit("could not save the key in the Keychain; nothing changed")
-        cfg["auth"] = "key"
-        write_config(cfg)
-        print("API key saved in the Keychain; the background now uses it" +
-              (f" (could not check it online: {why}; if it is wrong, the sync will report it)" if ok is None else ""))
+        claude = shutil.which("claude") or resolve_cli(["claude"], dict(os.environ))[0]
+        if not claude.startswith("/"):   # the key runs through the claude command: without it, keep the account
+            print("API key saved in the Keychain; the background keeps its account for now: the key needs the "
+                  "claude command (Claude Code), which is not installed here")
+        else:
+            before = (sync_agent(cfg), auth_mode(cfg))
+            cfg["auth"] = "key"
+            cfg["agent"] = "claude"   # the Anthropic key is only used for Claude
+            cfg["claude_bin"] = os.path.abspath(claude)   # not resolved: the updater replaces versions
+            write_config(cfg)
+            print("API key saved in the Keychain; the background now uses it" +
+                  (f" (could not check it online: {why}; if it is wrong, the sync will report it)" if ok is None else ""))
+            ended = end_cap_pause(cfg, account_changed=(sync_agent(cfg), auth_mode(cfg)) != before)
+            if ended:
+                print(pause_over(ended))
     for line in setup_lines(read_config()):
         print(line)
 
@@ -4967,7 +5204,7 @@ def main():
     s.add_argument("--peek", action="store_true", help="show it without recording a reminder"); s.set_defaults(fn=cmd_inbox_remind)
     sub.add_parser("models", help='show the model used by each background step, and where the setting comes from').set_defaults(fn=cmd_models)
     s = sub.add_parser("done", help='finish a change: check front matter, rebuild the index, log SUMMARY, commit the vault'); s.add_argument("summary"); s.set_defaults(fn=cmd_done)
-    s = sub.add_parser("sessions", help='list local Claude Code / Codex / Cursor conversations'); s.add_argument("--since", default="6m"); s.set_defaults(fn=cmd_sessions)
+    s = sub.add_parser("sessions", help='list local Claude Code / Codex conversations'); s.add_argument("--since", default="6m"); s.set_defaults(fn=cmd_sessions)
     s = sub.add_parser("extract", help='write conversations as numbered Markdown files into --out'); s.add_argument("--since", default="6m"); s.add_argument("--out", required=True)
     s.add_argument("--users-only", action="store_true"); s.add_argument("--max-chars", type=int, default=1500)
     s.add_argument("--session"); s.add_argument("--from", dest="from_", type=int, default=1); s.set_defaults(fn=cmd_extract)
@@ -5002,8 +5239,9 @@ def main():
     ss.add_parser("show", help="the current settings").set_defaults(fn=cmd_setup)
     c = ss.add_parser("sync", help="turn the background sync on or off"); c.add_argument("state", choices=["on", "off"])
     c.set_defaults(fn=cmd_setup)
-    c = ss.add_parser("backend", help="login = your Claude Code login (default); key = your saved API key")
-    c.add_argument("mode", choices=["login", "key"]); c.set_defaults(fn=cmd_setup)
+    c = ss.add_parser("backend", help="login = your Claude Code login (default); codex = your Codex login; "
+                                      "key = your saved Anthropic API key")
+    c.add_argument("mode", choices=["login", "codex", "key"]); c.set_defaults(fn=cmd_setup)
     c = ss.add_parser("key", help="save your Anthropic API key in the Keychain (typed in Terminal, or a Mac dialog) "
                       "and use it; --forget deletes it")
     g = c.add_mutually_exclusive_group()

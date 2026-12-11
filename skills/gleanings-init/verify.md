@@ -39,7 +39,10 @@ message does not support?
     the item is not a decision, however close the wording;
   - a condition the user attached is dropped, so a conditional view or agreement ("ok, but only if …",
     "unless …", "前提是…") reads as unconditional (`condition`). A condition kept in another form (e.g. "the paid
-    plans" for "if it costs money") is kept;
+    plans" for "if it costs money") is kept. A reservation that the decision is not final ("we need to check the
+    rest before we finally decide", "先这样，之后再定", "其他的还要再看看，最后再定") counts as a condition of
+    every point in that message it could apply to — also when it comes after a question about something else —
+    unless the message itself ties it to one other point only; dropped, it is `condition`, not `wording`;
   - the scope is widened: the user said it of some items, the sentence says all / more items (`scope`);
   - a concrete detail the cited user message does not contain — a language, product, number, place, condition,
     reason or requirement — is given as what the user said, wants, plans, prefers or observed (`added`). Test: can
@@ -49,7 +52,8 @@ message does not support?
     to ("the first two ideas" → their names) are not added;
   - the cited message is about something else (`unrelated`).
 - `minor` — no, but the wording could be closer: a compressed paraphrase, a hedge slightly softened or a nuance
-  lost **without** changing what the user is said to have decided or required, two of the user's points merged,
+  lost **without** changing what the user is said to have decided or required (a dropped "not final yet" does change
+  it: see `condition`), two of the user's points merged,
   or a list partly drawn from a neighbouring message (`wording`).
 - `ok` — the user's message says it (paraphrase and translation are fine) with its conditions (`none`).
 

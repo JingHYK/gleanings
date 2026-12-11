@@ -1,6 +1,6 @@
 ---
 name: gleanings-setup
-description: Set up Gleanings right after it is installed, and change its settings later in conversation — whether conversations are synced into the knowledge base (KB) in the background, which account pays for the background model calls (the user's Claude Code login or their own Anthropic API key), the spending caps, and what was spent. Use when the user says "set up Gleanings", "Gleanings settings", "use my API key for the background", "switch back to my Claude login", "delete my API key from Gleanings", "set the daily cap to 30", "turn off auto sync", "turn the sync back on", "how much did the background spend today", "设置 Gleanings", "后台改用我的 API key", "切回 Claude 登录", "把 key 删掉", "每日上限改成 30", "关掉自动同步", "打开自动同步", "后台今天花了多少", "现在 Gleanings 是什么设置"; also when another Gleanings skill finds no config. Building the KB from past conversations is gleanings-init (this skill offers it and hands over).
+description: Set up Gleanings right after it is installed, and change its settings later in conversation — whether conversations are synced into the knowledge base (KB) in the background, which account pays for the background model calls (the user's Claude Code login, their Codex login, or their own Anthropic API key), the spending caps, and what was spent. Use when the user says "set up Gleanings", "Gleanings settings", "use my API key for the background", "switch back to my Claude login", "use my Codex login for the background", "delete my API key from Gleanings", "set the daily cap to 30", "turn off auto sync", "turn the sync back on", "how much did the background spend today", "设置 Gleanings", "后台改用我的 API key", "切回 Claude 登录", "后台用 Codex 登录", "把 key 删掉", "每日上限改成 30", "关掉自动同步", "打开自动同步", "后台今天花了多少", "现在 Gleanings 是什么设置"; also when another Gleanings skill finds no config. Building the KB from past conversations is gleanings-init (this skill offers it and hands over).
 ---
 
 # gleanings-setup
@@ -15,7 +15,7 @@ never needs a terminal: you run the commands and say what changed.
 - **No config** (Gleanings installed as a plugin, or the install never ran): the installer is
   `<this skill's folder>/../../scripts/install.py`. Ask where the vault should go (default `~/Gleanings`), then run
   `python3 <that path> install --no-questions --vault <path>`, adding `--plugin` when this skill's folder is inside
-  `~/.claude/plugins/` (Claude Code gets the skills from the plugin; Codex / Cursor get links). It prints the settings; continue with §1.
+  `~/.claude/plugins/` (Claude Code gets the skills from the plugin; Codex gets links). It prints the settings; continue with §1.
 
 ## 1. First setup
 
@@ -25,17 +25,19 @@ Run `setup show`. Then ask in one short message, each with its default, in the u
    updates your KB (corrections, research, ideas, project progress). Turn it on? (default: yes)". If asked about cost:
    a quick check of each conversation costs a fraction of a cent; writing costs more when there is something to
    write — a long research conversation can come to about $1.
-2. **Which account pays for the background model** (only if 1 is yes) — "your Claude Code login (default: your
-   plan's quota; it pauses at 95% and continues after the reset) or your own Anthropic API key (pay per use, with a
-   daily cap of $20, changeable)".
+2. **Which account pays for the background model** (only if 1 is yes) — "your Claude Code login, your Codex login
+   (either: your plan's quota; it pauses at 95% and continues after the reset) or your own Anthropic API key (pay
+   per use, with a daily cap of $20, changeable)". Default: the login of the agent you are running in (Codex →
+   Codex login, Claude Code → Claude Code login); `setup show` says what is set now.
 3. **Build the KB from past conversations** — "Do you want me to look through your past conversations and build the
    KB from them? I'll first show how many I find and what it would cost. (default: not now; you can ask any time)".
 
-The user may answer all at once, one at a time, or say "defaults" (→ yes, Claude Code login, not now). Do what they
+The user may answer all at once, one at a time, or say "defaults" (→ yes, this agent's login, not now). Do what they
 answered; do not ask again what they already said.
 
 - Sync yes / no → `setup sync on` / `setup sync off`.
-- API key → §3. Claude Code login → nothing to do (it is the default); if the config says otherwise, `setup backend login`.
+- API key → §3. Claude Code login → `setup backend login`; Codex login → `setup backend codex` (skip the command
+  when `setup show` already says that account).
 - Build now → hand over to gleanings-init (it shows counts, range and cost and waits for the user's OK). Not now → say
   how to ask later ("build my KB from my history").
 
@@ -48,6 +50,7 @@ End with §5.
 | turn the sync off / on | `setup sync off` / `setup sync on` |
 | use my API key | §3 |
 | back to my Claude login | `setup backend login` (the key stays saved) |
+| use my Codex login | `setup backend codex` (the key stays saved) |
 | delete my key | `setup key --forget` (also switches to the Claude Code login) |
 | daily cap 30 / first-build cap 80 | `setup caps --daily 30` / `setup caps --init 80` |
 | what are my settings / how much was spent | `setup show` |

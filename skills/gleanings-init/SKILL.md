@@ -1,6 +1,6 @@
 ---
 name: gleanings-init
-description: Build the user's personal knowledge base (KB) for the first time from their past local agent conversations (Claude Code, Codex, Cursor) — find what they researched (papers, articles, products, repos), their ideas and their own projects, propose topics, then write the pages. Use when the user says "build my KB from my history", "set up my knowledge base", "kb init", "初始化知识库", "从以前的对话建库", or when gleanings-setup hands over; also to review the build proposal and follow the build: "show the build proposal", "看看建库提议", "how is the build going", "建库进度怎么样", "stop the build". Runs once; the user may ask to re-run it.
+description: Build the user's personal knowledge base (KB) for the first time from their past local agent conversations (Claude Code, Codex) — find what they researched (papers, articles, products, repos), their ideas and their own projects, propose topics, then write the pages. Use when the user says "build my KB from my history", "set up my knowledge base", "kb init", "初始化知识库", "从以前的对话建库", or when gleanings-setup hands over; also to review the build proposal and follow the build: "show the build proposal", "看看建库提议", "how is the build going", "建库进度怎么样", "stop the build". Runs once; the user may ask to re-run it.
 ---
 
 # gleanings-init
@@ -19,7 +19,8 @@ wrap-up. §2–§5 are the rules those background steps follow; in a conversatio
 - Conversations stay on this machine. Never send their content anywhere except the model doing this work.
 - **Models** (`gleanings.py models` shows them; config can override): pass 1 `init_pass1` (default Claude Sonnet 5.5),
   pass 2 `init_pass2`, the proposal `init_merge` and the pages `init_build` (default Claude Opus 5.5); the claims
-  checks `init_extract` / `init_verify` (Sonnet 5.5 / Haiku 5.5). The background passes each one explicitly.
+  checks `init_extract` / `init_verify` (Sonnet 5.5 / Haiku 5.5). On the Codex login the same steps run on Codex
+  (gpt-6.2-sol / gpt-6.2-astra / gpt-6-luna for the same tiers). The background passes each one explicitly.
 - The background pauses at the plan's quota line and continues after the reset; with the user's API key it pauses at
   the first-build spending cap until the user raises it (gleanings-setup). `init-job status` says which.
 - Where the rules below say "pass 1 / pass 2 runs in subagents" or "batches": the background does that with its own
@@ -27,10 +28,10 @@ wrap-up. §2–§5 are the rules those background steps follow; in a conversatio
 
 ## 1. Scope (confirm with the user)
 
-1. `gleanings.py sessions --since 6m` → per-source session counts, date range, size. Duplicates (forks, the same Cursor chat stored twice) and automated runs in temp folders are already removed.
+1. `gleanings.py sessions --since 6m` → per-source session counts, date range, size. Duplicates (forks, resumed copies) and automated runs in temp folders are already removed.
 2. Tell the user, briefly: counts per source and the oldest date found; that it reads the conversations in the background and then shows a proposal of pages to build; and what it costs, by the account the background uses (`gleanings.py setup show`):
    - their own API key: "one page usually costs $0.1–1.9 at API prices; it stops by itself at your spending cap";
-   - the Claude Code login: "it uses your plan's quota; at 95% it pauses and continues by itself after the reset".
+   - the Claude Code or Codex login: "it uses your plan's quota; at 95% it pauses and continues by itself after the reset".
 3. If Claude Code's oldest session is much newer than 6 months: say that Claude Code deletes local history after `cleanupPeriodDays` (default 30) and suggest raising it. Do not change the setting yourself.
 4. Wait for the user's OK (they may narrow the range or exclude sources / projects / sessions). Then run
    `gleanings.py init-job start --since <range> [--exclude <session ids, comma-separated>]` and tell the user they can
@@ -73,7 +74,8 @@ For each `research` / `idea` session: `gleanings.py extract --session <id> --out
 ## Items
 - <Name> | type: paper/article/product/repo | ids/links: … | aliases used: … | via: <X post / who shared> 
   - engagement: user asked by name / user asked to research its group / user followed up ([n]) / user tried it / one round only / named only
-  - user asked about: <aspects, in the user's words> → dimension candidates
+  - user asked about: <aspects, in the user's words> → dimension candidates. A quote of the user is the whole
+    sentence that carries the evidence: never cut out the names asked about, a condition, or who owns what.
   - user corrections — two lines per correction, never one combined line:
     - user said ([n]): <the user's words, with their conditions>
     - agent said ([m]): <what the agent had said / then answered>
@@ -104,12 +106,18 @@ Rules:
 
 ## 4. Proposal (confirm with the user)
 
-0. Re-apply the current pass-1 rules to the pass-1 rows if any look off (e.g. a subagent prompt classed `research`); record corrected classes in plan.md.
+- **Decide from the user's words, not from the summaries.** plan.md and the findings are summaries; the extracted
+  conversations (`full/<session>.md`, messages `### [n]`, the first lines give the working folder `where=`) are the
+  record. Open the cited message before you class an item differently from its findings label, leave it out or make
+  it a row instead of a page, or put any question to the user; an own-work session has no findings — read its user
+  messages for the project's owner, goal and folder. Whatever the conversations already say is not a question for
+  the user.
+0. Re-apply the current pass-1 rules to the pass-1 rows if any look off (e.g. a subagent prompt classed `research`); record corrected classes, each with its reason, in the proposal (a "Pass-1 classes" part; in the background plan.md is read-only).
 1. Merge findings across sessions: the same item under different names (aliases, Chinese/English names, misheard names, "Mem0 / mem zero / 记忆零") becomes one entry. List each merge with its evidence; names still unresolved → one web search each (the user may have used a real but niche name, e.g. a new model); only names still unknown after that go to the questions. `gleanings.py lookup` each against the vault (for re-runs).
 2. **What becomes a page, a row, or a line** (`vault-rules.md` §Types, "When a thing gets its own page"). Decide from the user's messages, not the agent's:
    - **Entry page**: the user researched it — asked to read / look into / compare it, or came back to it with follow-up questions (asking to research a group, e.g. "check these competitors' UI, user numbers and funding", and then following up: a follow-up about the group as a whole — "why did they all fail?" — makes every item actually looked into in that group an entry; a follow-up about one item makes only that item an entry, the others are rows without a page). **Items the user names in the request each count as asked about by name** ("look at Notion and Obsidian for me" → both are entries, follow-up or not); the group / follow-up rule applies only when the request did not name the items ("find a few competitors and compare them", the agent picks them); or the user tried it themselves; or it was seriously compared as a competitor / option for one of the user's ideas or projects with follow-up.
    - **Row without a page** in a topic table: other things actually looked into in the same research (facts were found), but answered in one round with no follow-up — e.g. products checked in a comparison the user asked for.
-   - **Row in an own-project's `## Used & considered`**: models, tools, repos, APIs used, tried or considered while building that project (e.g. whisper.cpp, SQLite, Deepgram for a voice-notes app), and core components found in its code. They are not entries even if discussed at length. Exception: a product / repo the user asked about as a subject and followed up on (e.g. compared it as an alternative) gets an entry page **and** a Used & considered row (status considered / in use); a component the agent picked that the user never asked about is a Used & considered row only. Used & considered lists what the project itself is built with or on (models, databases, libraries, APIs, services, hardware) — not the user's own development tools (Claude Code, Cursor, Codex, their hooks or plans): a question about those is "no page, no row".
+   - **Row in an own-project's `## Used & considered`**: models, tools, repos, APIs used, tried or considered while building that project (e.g. whisper.cpp, SQLite, Deepgram for a voice-notes app), and the third-party components found in its code (libraries, models, services it calls) — never the project's own files, modules or functions (e.g. its own export or search module). They are not entries even if discussed at length. Exception: a product / repo the user asked about as a subject and followed up on (e.g. compared it as an alternative) gets an entry page **and** a Used & considered row (status considered / in use); a component the agent picked that the user never asked about is a Used & considered row only. Used & considered lists what the project itself is built with or on (models, databases, libraries, APIs, services, hardware) — not the user's own development tools (Claude Code, Cursor, Codex, their hooks or plans): a question about those is "no page, no row".
    - **No page, no row**: daily tools (Claude Code, Cursor, Codex) — facts found about them for a project go on that project / idea page; things only named, guessed at ("does it use LangGraph?"), used as a channel (posting to a social network), or a single factual question answered in one round ("SFT or LoRA?", a chip's Bluetooth support) → at most "also looked at" in Notes.
    - A product's features, plans and APIs go on the product's page (or the project page that used them), not their own.
    - For every entry, give the evidence: session id + message numbers of the user's request / follow-ups / trial. No such evidence → not an entry.
@@ -128,7 +136,7 @@ Rules:
    - No priority grades: every proposed entry meets the bar in step 2. Show the cost per topic, so the user can drop a whole topic or single entries.
    - **Questions for the user** (≤ 8): only facts that only the user knows and that change the build — ownership of a project, names still unresolved after search, what a term of the user's means, whether something is the user's project. Do not ask whether to keep or "track" a team project the user works with: by step 4 it gets an `owner: team` page; the user can drop it when confirming the proposal. **Never ask the user to judge a borderline case of steps 2–5**: apply the rule and decide; if the rule does not decide it, the rule has a gap — say so in the proposal under "Cases the rules do not cover" (what happened, which way you decided, why) instead of asking. Each question says in one line what it is about and what changes with each answer.
 6b. Write `<vault>/.gleanings/init/build.json`, the pages to build, for the code that builds them one at a time:
-   `{"pages": [{"path": "explored/products/hedy", "kind": "product", "name": "Hedy", "aliases": ["…"], "sessions": ["<8 chars>", …], "task": "…"}]}`.
+   `{"pages": [{"path": "explored/products/voxnote", "kind": "product", "name": "Voxnote", "aliases": ["…"], "sessions": ["<8 chars>", …], "task": "…"}]}`.
    `kind` is paper / article / product / repo / topic / idea / own-project; `path` is the page's folder for that kind
    (explored/papers, explored/articles, explored/products, explored/repos, explored/topics, mine/ideas, mine/projects)
    plus the file name without `.md`; `sessions` are the source sessions (their first 8 characters); `task` is this
@@ -183,7 +191,8 @@ they listed, then lint, and the page is committed. A page that fails twice is sk
         by code against the cited message; under `## Decisions` a decision without the user's quote, or a quote that
         is a question, is reported;
       - **status is kept**: a question or a "maybe" is not a decision (a question goes to Open questions, never under
-        Decisions); a conditional view or agreement keeps its condition ("if …", "as long as …", "for now");
+        Decisions); a conditional view or agreement keeps its condition ("if …", "as long as …", "for now"; a "not final yet" in
+        the same message covers every point it could apply to, unless the message ties it to one other point);
       - **the user's idea stays the user's**: when the agent restates, agrees with or implements something the user
         proposed, it is the user's proposal (cite the user's message), not "the agent suggested";
       - **every statement about who said or did what carries a message number** — `(user …)` / `（agent …）` marks,

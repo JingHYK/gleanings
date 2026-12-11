@@ -66,7 +66,7 @@ origin: init
 
 ## Used & considered (own-projects)
 
-What the project uses or has tried: models, databases, frameworks, external APIs, tools, open-source repos — the parts the project is built with or on. Not the user's own development tools (Claude Code, Cursor, Codex and their features). One row per thing, grouped by role.
+What the project uses or has tried: models, databases, frameworks, external APIs, tools, open-source repos — the parts the project is built with or on, from outside it (not its own files, modules or functions). Not the user's own development tools (Claude Code, Cursor, Codex and their features). One row per thing, grouped by role.
 
 ```markdown
 | Role | Name | Status | Notes | Source |

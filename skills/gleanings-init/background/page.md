@@ -10,7 +10,8 @@ or edit them (`gleanings.py lookup <name>` first).
 Follow gleanings-init §5: the step for this kind of page (own-project 1, topic 2, idea 3, entry 4 items 1, 2, 2a, 3,
 4). From the old conversations; check only key facts online (a few lookups, §5 step 4 item 2). The user's words
 quoted word for word with minimal wording around them; one mark, one speaker; questions are not decisions; conditions
-kept — all of them, including "we still need to check X before we finally decide" (then it is a conditional view,
+kept — all of them, including "we still need to check X before we finally decide", which covers every point of that message it could
+apply to, even after a question about something else, unless the message ties it to one other point only (then it is a conditional view,
 not `user agreed`); the user's idea stays the user's; your own suggestions or summaries (e.g. what a project could
 borrow) are marked `*Inference:*`; every who-said-what statement has its session and message number. Content
 in the language of the conversations, headings in English. Frontmatter values with brackets or ": " in single quotes.
