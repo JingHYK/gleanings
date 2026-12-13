@@ -1302,6 +1302,14 @@ def read_codex(path: Path):
             continue
         pl = d.get("payload") or {}
         if d.get("type") == "session_meta":
+            source = pl.get("source")
+            thread_source = pl.get("thread_source")
+            # Scripted jobs can still say thread_source=user. A TUI alone is not evidence of automation.
+            if (source == "exec" or pl.get("originator") == "codex_exec"
+                    or source == "subagent" or thread_source == "subagent"
+                    or (isinstance(source, dict) and "subagent" in source)
+                    or (isinstance(thread_source, dict) and "subagent" in thread_source)):
+                return
             meta["cwd"] = pl.get("cwd")
         if d.get("type") != "response_item" or pl.get("type") != "message" or pl.get("role") not in ("user", "assistant"):
             continue

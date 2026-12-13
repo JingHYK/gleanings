@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.4
+
+- Skip scripted Codex runs and identifiable Codex subagent sessions when reading conversation history. Keep interactive Desktop and Terminal conversations.
+
 ## 0.6.3
 
 - Ask for the source text when a link cannot be read and the item cannot be identified. Continue when the user supplies the text or identifies the original.
