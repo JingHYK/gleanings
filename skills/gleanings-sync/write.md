@@ -91,6 +91,22 @@ Classify each finding, then:
 - Each edit cites its basis: the message (`session <session> [n]`) or the source checked.
 - **What the user said stays what the user said**: a quote of the user is never reworded; when the user's position
   changes, add the new statement with its date (the last stated position wins) and keep the old one in Changelog.
+- **A discussion → what it ended with, written once.** When the user and the agent go back and forth, write the
+  outcome: the conclusions and facts it established (each with its reason in a sentence or two), the open problems it
+  found, the user's decisions, and what is left for the user to decide. Not the way there: an agent proposal that was
+  withdrawn or dropped, an answer the agent later revised (write only the revised one), an objection of the user that
+  only answers a proposal which was then dropped (the outcome covers it), wording aimed at the agent. A requirement,
+  opinion or decision the user states about their own project or about the thing stays, with its quote (rows above).
+  Within one discussion only the user's last position is written; the Changelog rule above applies when it replaces a
+  position already on a page.
+  Between the project / idea page and the entry page, each conclusion is written on one of them: about the user's
+  project or idea (what to do, what it lacks, how it compares) → that project / idea page; about the entry itself →
+  the entry page. The other page keeps (or gets, if missing) its one link line (`## For us` / `## Related entries`),
+  not a copy. Update an existing link line only when the conversation establishes an actual change to the entry's
+  role or status. A comparison with no decision leaves any existing tentative uses and their sources intact.
+  Topic table cells and Competitors rows follow their own rules.
+  On an own-project page, a decision goes into the Current open problems bullet it settles, as that bullet's state,
+  or as its own bullet "decided: … (user, MM-DD)" (§4).
 - Other write rules (VR §Write rules): a row or column added to a topic table → write directly, say "new column" in
   the `done` summary; merging / splitting / redefining topics is not this step's job; a new idea the user raised or took up → its idea page directly (§1);
   no page for a thing only named, guessed at, used as a channel, or answered in one round — at most an
@@ -135,7 +151,10 @@ in `## Used & considered`, grouped by role; update the existing row when the thi
 - **Source**: `session <session> [n], <YYYY-MM-DD>` for what a conversation showed; `(user, MM-DD)` for what the user said.
 - A linked row needs the other side: the entry's `## For us` gets "[[project]] (project): used for <role> (<status>)"
   (`gleanings.py lint` checks both sides).
-- A new open problem → a bullet in `## Current open problems`, with its source.
+- A new open problem → a bullet in `## Current open problems`, with its source: the problem, where it stands and
+  what is pending, in a few lines. Progress on it later → update that bullet's state (the old state to Changelog), do
+  not append the conversation's history to it, and do not reword a user quote in it. A solved problem → its bullet
+  says so, with the date and how.
 
 ## 5. Provenance, Changelog, inbox (VR §Provenance, §Language, §inbox.md format)
 

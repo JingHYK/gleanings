@@ -85,6 +85,7 @@ Every claim must show where it comes from:
 | `(GitHub API, 2026-11-29)`, `(HF API, …)` | repo / model metadata fetched from an API, with date |
 | `(code: src/agent/loop.py)` | read in the code; `(code: grep "llm" scripts/)` for facts found by searching |
 | `(checked earlier in this conversation, MM-DD)` | ingest only: the agent read the source earlier in the same conversation, but the conversation kept no URL or location (prefer the URL whenever the conversation has one; gleanings-ingest §2a) |
+| `(text pasted by the user, MM-DD)` | the item's own text, pasted by the user because its link could not be read (the URL stays in `via`) |
 
 - Numbers, dates, funding, user counts: no source → do not write. Unknown → `unknown`; not published by the company → `undisclosed`. Never estimate.
 - Claims from second-hand content must be traced to the original; if not traceable, mark `unverified`.
@@ -108,6 +109,7 @@ Every claim must show where it comes from:
 | a user's fact that could not be checked | `per user, unverified` | `用户说，未核实` |
 | the user has not described it (e.g. an idea's Pain point) | `not mentioned yet` | `还没提到` |
 | source read earlier in the same conversation | `(checked earlier in this conversation, MM-DD)` | `（会话中已查，MM-DD）` |
+| the item's text pasted by the user | `(text pasted by the user, MM-DD)` | `（用户贴入的原文，MM-DD）` |
 | in no topic | `uncategorized` | `未归类` |
 | a name with no page | `(no page)` | `（未建页）` |
 | things only mentioned | `also looked at: …` | `也看过：…` |

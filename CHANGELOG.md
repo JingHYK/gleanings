@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+
+- Ask for the source text when a link cannot be read and the item cannot be identified. Continue when the user supplies the text or identifies the original.
+- Keep discussion outcomes and decisions in one place during sync. Preserve existing links when the discussion does not change their purpose.
+
 ## 0.6.2
 
 - **Ideas and projects belong to topics**: each idea and project lists the topics (directions) it belongs to; every topic page shows them under "Our ideas & projects", next to its comparison tables. They are never rows of those tables.

@@ -15,7 +15,7 @@ Gleanings turns those conversations into one knowledge base on your Mac, with ev
 
 Under the hood: agent skills (`skills/`), a background job that syncs conversations idle for 30 minutes (`scripts/launchd/`), and a standard-library Python helper for everything deterministic (`scripts/gleanings.py`). Claude Code and Codex conversations go into the same vault, whichever account runs the background job. The vault and the job stay on your Mac; the job sends conversation text to the model of the account you choose (Anthropic or OpenAI), as your agent itself does.
 
-Status: early (0.6.2). macOS only.
+Status: early (0.6.3). macOS only.
 
 ## Install
 

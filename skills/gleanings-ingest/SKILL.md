@@ -24,7 +24,7 @@ Every tool round trip re-reads the whole context, so steps cost more than tokens
 
 | Turn | In parallel |
 |---|---|
-| 1 | Read the config (unless paths are given) · Read the rule files · start reading the item (fetch the link the user gave) |
+| 1 | Read the config (unless paths are given) · Read the rule files · start reading the item (fetch the link the user gave; if it cannot be read, §2: stop) |
 | 2 | `lookup` for the item (each name / URL / ID it has: parallel calls) · `ideas` · list `explored/topics/` · continue reading the item in big pieces · repo / HF metadata (WebFetch of the API URL) |
 | 3 | external research (§4: team, status, closest prior work) · `lookup` for each original / prior work found |
 | 4 | Read every vault file you will change or compare against: topic pages, the 1–3 closest entry pages, idea / own-project pages you will link, `inbox.md` (and the existing page in update mode) |
@@ -45,12 +45,18 @@ Run `gleanings.py lookup "<name or URL>"` for the item, for each original source
 
 ## 2. Decide what the item is
 
-- X post or second-hand article → trace to the original (paper, announcement, repo, official site). The post goes into `via`; the X post never gets its own page. An item you found by your own search goes into `via` as 'agent search: <where it was found>'.
+- X post or second-hand article → read it first (text the user pasted counts as read), then trace to the original (paper, announcement, repo, official site). The post goes into `via`; the X post never gets its own page. An item you found by your own search goes into `via` as 'agent search: <where it was found>'.
 - An article that is itself the substance (a long essay, an interview) → `article` page, and each original source it is based on that deserves its own page gets one.
 - One post pointing to several things → handle each separately.
 - Type by primary release form (vault-rules §Types): paper / article / product / repo.
 - **The user's premise is off** (e.g. "Google's paper" but only the authors' affiliation is Google; wrong version; wrong product): proceed with the real item, and correct the premise in the first lines of your reply, with the source.
 - The ID / link does not resolve, or points to something clearly different from what the user describes → stop and tell the user; do not guess.
+- **The link the user gave cannot be read** (blocked, 402 / 403, a login or paywall, a timeout, a page that renders empty; x.com usually returns 402) and the item is known only through that link:
+  - Other ways to read the same item are fine: its PDF / HTML version, raw files or a clone for a repo, the page a redirect lands on, a mirror of the same URL — at most two more attempts. A different item is never a substitute.
+  - Still unread → stop and reply: it could not be read and why; ask the user to paste the text. Stop means no search at all — not for the post, its ID, its author or the topic it seems to be about — and no account of what it might say or which other item it might be; the vault is not touched.
+  - Part of it read (an abstract, the opening of an article, a README) is not this case: go on and say what was read (§3, `Read: abstract only`).
+  - The user names the original themselves (title, ID, product) → research that; the unreadable post goes into `via`, and the reply says the post itself could not be read.
+  - The user pastes the text → that is reading it: keep the URL in `via` and cite facts from the text as `(text pasted by the user, MM-DD)` (fixed words, vault-rules §Language).
 
 ## 2a. Research already done in this conversation
 
