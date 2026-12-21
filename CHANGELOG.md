@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- Archive original local Claude Code and Codex interactive conversations by default when background sync is on, before model calls and quota checks. Preserve original bytes independently of the knowledge base and Git history.
+- Search the archive by keyword, source, date, or project, and read numbered original messages by session and snapshot ID, even after the source application removes its copy.
+- Keep earlier snapshots recoverable across appends and rewrites, verify their hashes, and recover interrupted captures. Pause automatic capture when background sync is off; uninstall retains existing archived conversations.
+
 ## 0.6.4
 
 - Skip scripted Codex runs and identifiable Codex subagent sessions when reading conversation history. Keep interactive Desktop and Terminal conversations.

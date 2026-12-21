@@ -15,7 +15,7 @@ Gleanings turns those conversations into one knowledge base on your Mac, with ev
 
 Under the hood: agent skills (`skills/`), a background job that syncs conversations idle for 30 minutes (`scripts/launchd/`), and a standard-library Python helper for everything deterministic (`scripts/gleanings.py`). Claude Code and Codex conversations go into the same vault, whichever account runs the background job. The vault and the job stay on your Mac; the job sends conversation text to the model of the account you choose (Anthropic or OpenAI), as your agent itself does.
 
-Status: early (0.6.4). macOS only.
+Status: early (0.7.0). macOS only.
 
 ## Install
 
@@ -39,11 +39,24 @@ Pick one:
 ### First setup
 
 Three choices, each with a default:
-1. **Background sync** on or off (default on): conversations idle for 30 min are synced into the vault.
+1. **Background sync** on or off (default off): the same periodic scan archives original local conversations and syncs knowledge from conversations idle for 30 min into the vault. Knowledge extraction sends relevant conversation text to your selected model service.
 2. **Which account pays for the background job's model calls**: your Claude Code login (default), your Codex login (the default when only Codex is installed), or your own Anthropic API key (see below).
 3. **Build the vault from your past conversations** now or later (default later; it shows how many it found and the cost before it starts).
 
 When you run install.sh in Terminal, it asks these itself (Enter takes the default). When an agent runs it, it asks nothing and leaves background sync off; tell the agent "set up Gleanings" and it asks you in the conversation (the gleanings-setup skill). Change any setting later the same way, e.g. "turn off auto sync", "use my API key", "set the daily cap to 30", "how much did the background spend today", or with `python3 scripts/gleanings.py setup show|sync|backend|key|caps`.
+
+### Original conversation archive
+
+With background sync on, the scan also saves the original files of supported interactive Claude Code and Codex sessions, including conversations that produce no KB entry. It captures available old sessions on the first scan and changes on later scans, before model calls or quota checks. Original files are kept locally under `~/.local/share/gleanings/archive/`, separately from the vault and its Git history. They may contain tool outputs or other private content. Turning background sync off pauses capture; neither source-file deletion nor uninstall automatically deletes existing archive files. Ordinary Claude Chat, Cowork and ChatGPT Chat are not yet supported sources.
+
+Ask your agent to find a past conversation or read the original messages behind a KB citation. The command-line equivalents are:
+
+- `python3 scripts/gleanings.py archive status`
+- `python3 scripts/gleanings.py archive search "keyword" --source claude --since 90d`
+- `python3 scripts/gleanings.py archive read SESSION --from 1 --to 10`
+- `python3 scripts/gleanings.py archive run` (capture now, without running the knowledge sync)
+
+Search and read use the same numbered user/assistant message view as knowledge sync. Search results include the archive ID and snapshot ID so you can read the exact matching version, including when a source file was later rewritten.
 
 ### Building the vault from your past conversations
 
@@ -74,7 +87,7 @@ Talk to your agent as usual (English and Chinese both work):
 - "build my KB from my history" / "从以前的对话建库" → gleanings-init (first time)
 - Conversations idle for 30 min are synced in the background (launchd); results land in the vault or its `inbox.md`.
 
-Open the vault in Obsidian (or any Markdown editor) to browse it.
+Open the vault in Obsidian (or any Markdown editor) to browse it. See the [privacy policy](PRIVACY.md) for storage, processing, retention and deletion details.
 
 ## What's in the vault
 
@@ -127,7 +140,7 @@ curl -fsSL https://raw.githubusercontent.com/JingHYK/gleanings/main/get.sh | bas
 ```
 (For the plugin, also `/plugin uninstall gleanings@gleanings`.)
 
-Removes the skill links it made, the installed copy in `~/.local/share/gleanings/app`, the launchd job (`launchctl bootout`) and its log, the config keys that install added (the config file too if install created it and nothing else is left), the API key saved in the Keychain and the spending record. It never deletes the vault; delete it yourself if you want.
+Removes the skill links it made, the installed copy in `~/.local/share/gleanings/app`, the launchd job (`launchctl bootout`) and its log, the config keys that install added (the config file too if install created it and nothing else is left), the API key saved in the Keychain and the spending record. The vault and original conversation archive are retained. To delete the archive, use `archive status` to locate the directory before uninstalling and remove it after the background job is stopped.
 
 ## Acknowledgements
 

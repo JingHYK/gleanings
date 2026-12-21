@@ -1,7 +1,7 @@
 {
   "name": "gleanings",
   "displayName": "Gleanings",
-  "version": "0.6.4",
+  "version": "0.7.0",
   "description": "Research and ideas, kept for your agents: skills that keep a local Markdown (Obsidian-compatible) knowledge base of what you researched, your ideas and projects, linked to each other.",
   "author": { "name": "Jingxian Zhang" },
   "keywords": ["knowledge-base", "research", "obsidian", "markdown", "ideas"]

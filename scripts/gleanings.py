@@ -37,7 +37,10 @@ Conversation sources: read under $GLEANINGS_SOURCES instead of the home folder w
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
+import heapq
 import datetime as dt
 import json
 import math
@@ -46,6 +49,7 @@ import re
 import secrets
 import shlex
 import shutil
+import stat
 import threading
 import subprocess
 import sys
@@ -1353,6 +1357,422 @@ TEMP_DIRS = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/",
              "private-tmp-", "var-folders-")   # automated runs (tests, spare agents), not the user's conversations
 
 
+def conversation_is_eligible(path, msgs, meta, vault=None):
+    if not any(m[0] == "user" for m in msgs):
+        return False
+    where = f"{meta.get('cwd') or ''} {path}"
+    if any(t in where for t in TEMP_DIRS) and "scratch-workspaces" not in where:
+        return False
+    return vault is None or str((vault / RUN_DIR).resolve()) not in where
+
+
+def archive_root(vault: Path) -> Path:
+    key = hashlib.sha256(str(vault.resolve()).encode()).hexdigest()[:24]
+    base = Path(os.environ.get("GLEANINGS_ARCHIVE_ROOT") or Path.home() / ".local" / "share" / "gleanings" / "archive")
+    return base / key
+
+
+def archive_dir(path: Path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.is_symlink() or not path.is_dir() or path.stat().st_uid != os.getuid():
+        raise OSError("unsafe archive directory")
+    path.chmod(0o700)
+
+
+@contextlib.contextmanager
+def archive_lock(root: Path, write=False):
+    if write:
+        archive_dir(root)
+    if not root.exists():
+        yield
+        return
+    if root.is_symlink():
+        raise OSError("unsafe archive directory")
+    if not write and not (root / ".lock").exists():
+        yield
+        return
+    fd = os.open(root / ".lock", (os.O_CREAT | os.O_RDWR if write else os.O_RDONLY) | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)
+
+
+def archive_json(path: Path, data: dict):
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".pending-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(name, path)
+        archive_fsync_dir(path.parent)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def archive_meta(path: Path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def archive_fsync_dir(path: Path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def archive_stamp(st):
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+
+
+def archive_open_source(base: Path, relative: Path):
+    """Open only a regular source beneath the configured root, without following nested links."""
+    directory = os.open(base.resolve(), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in relative.parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def archive_snapshot_path(folder: Path, version: dict) -> Path:
+    digest, suffix = version.get("backing", version["digest"]), version["suffix"]
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or suffix not in (".jsonl", ".jsonl.zst"):
+        raise ValueError("invalid archive snapshot")
+    path = folder / (digest + suffix)
+    if path.is_symlink():
+        raise OSError("unsafe archive snapshot")
+    return path
+
+
+def archive_digest(path: Path, length=None):
+    digest = hashlib.sha256()
+    remaining = length
+    with path.open("rb") as f:
+        while remaining is None or remaining > 0:
+            chunk = f.read(1024 * 1024 if remaining is None else min(remaining, 1024 * 1024))
+            if not chunk:
+                break
+            digest.update(chunk)
+            if remaining is not None:
+                remaining -= len(chunk)
+    return digest.hexdigest() if remaining in (None, 0) else None
+
+
+def archive_valid(folder, version):
+    path = archive_snapshot_path(folder, version)
+    return (path.is_file() and ("backing" in version or path.stat().st_size == version["bytes"])
+            and archive_digest(path, version["bytes"]) == version["digest"])
+
+
+@contextlib.contextmanager
+def archive_capture(root, folder):
+    temporary = Path(tempfile.mkdtemp(dir=root, prefix=".capture-"))
+    try:
+        yield temporary
+    finally:
+        # Once journaled, a failed publication must leave the captured bytes available for recovery.
+        if not (folder / "pending.json").exists():
+            shutil.rmtree(temporary)
+
+
+def archive_publish(folder, data, staged=None):
+    """The pending manifest helps recover a published file after interruption, even if the source disappears."""
+    pending = folder / "pending.json"
+    if staged is not None:
+        archive_fsync_dir(staged.parent)
+        archive_fsync_dir(folder.parent)
+        data["staged"] = str(staged.relative_to(folder.parent))
+        archive_json(pending, data)
+        dest = archive_snapshot_path(folder, data["publish"])
+        os.replace(staged, dest)
+        archive_fsync_dir(folder)
+    elif not archive_valid(folder, data["publish"]):
+        # If the process died after journaling but before renaming, the fsynced capture may still exist.
+        parts = Path(data.get("staged", "")).parts
+        capture = folder.parent.joinpath(*parts)
+        if (len(parts) == 2 and parts[0].startswith(".capture-") and parts[1] in ("source.jsonl", "source.jsonl.zst")
+                and not capture.parent.is_symlink() and not capture.is_symlink() and capture.is_file()
+                and archive_digest(capture) == data["publish"]["digest"]):
+            os.replace(capture, archive_snapshot_path(folder, data["publish"]))
+            archive_fsync_dir(folder)
+            capture.parent.rmdir()
+        else:
+            # Publication did not happen; retain the old authoritative record and retry from the source.
+            pending.unlink(missing_ok=True)
+            raise OSError("pending capture unavailable")
+    manifest = data["manifest"]
+    archive_json(folder / "session.json", manifest)
+    pending.unlink(missing_ok=True)
+    archive_fsync_dir(folder)
+    if staged is None:
+        parts = Path(data.get("staged", "")).parts
+        if len(parts) == 2 and parts[0].startswith(".capture-"):
+            temporary = folder.parent / parts[0]
+            if temporary.is_dir() and not temporary.is_symlink() and not any(temporary.iterdir()):
+                temporary.rmdir()
+    referenced = {archive_snapshot_path(folder, v) for v in manifest["versions"]}
+    for v in data.get("obsolete", []):
+        p = archive_snapshot_path(folder, v)
+        if p not in referenced:
+            p.unlink(missing_ok=True)
+    archive_fsync_dir(folder)
+
+
+def archive_one(root, vault, sid, src, path):
+    source = Path(path)
+    if source.is_symlink() or not source.is_file():
+        return "skipped"
+    base = SRC_CLAUDE if src == "claude" else SRC_CODEX
+    if not source.resolve().is_relative_to(base.resolve()):
+        return "skipped"
+    relative = str(source.relative_to(base))
+    suffix = ".jsonl.zst" if source.name.endswith(".jsonl.zst") else ".jsonl"
+    # Compression of a Codex session keeps its logical identity. Different project paths remain separate.
+    identity = hashlib.sha256((src + ":" + relative.removesuffix(".zst")).encode()).hexdigest()
+    folder = root / identity
+    manifest = folder / "session.json"
+    if folder.is_symlink() or manifest.is_symlink():
+        raise OSError("unsafe archive manifest")
+    if (folder / "pending.json").exists():
+        raise OSError("pending archive recovery required")
+    data = archive_meta(manifest)
+    before = archive_stamp(source.stat())
+    versions = data.get("versions", [])
+    stamps = data.get("stamps", {})
+    old_stamp = stamps.get(relative, {})
+    if old_stamp.get("stamp") == before:
+        previous = next((v for v in versions if archive_version_id(v) == old_stamp.get("version")), None)
+        if previous and archive_valid(folder, previous):
+            return "unchanged"
+    # A private temporary directory preserves the suffix for the reader, including compressed Codex files.
+    with archive_capture(root, folder) as tmp:
+        copy = tmp / ("source" + suffix)
+        digest = hashlib.sha256()
+        fd = archive_open_source(base, source.relative_to(base))
+        with os.fdopen(fd, "rb") as incoming, copy.open("wb") as outgoing:
+            st = os.fstat(incoming.fileno())
+            if not stat.S_ISREG(st.st_mode) or archive_stamp(st) != before:
+                raise OSError("source changed before capture")
+            while chunk := incoming.read(1024 * 1024):
+                outgoing.write(chunk)
+                digest.update(chunk)
+            outgoing.flush()
+            os.fsync(outgoing.fileno())
+            if before != archive_stamp(os.fstat(incoming.fileno())):
+                raise OSError("source changed during capture")
+        if before != archive_stamp(source.stat()):
+            raise OSError("source changed during capture")
+        parser = read_claude if src == "claude" else read_codex
+        msgs, meta = load_session(lambda: parser(copy), full_ts=True)
+        if str(copy) in _UNREADABLE_WARNED:
+            _UNREADABLE_WARNED.discard(str(copy))
+            raise ValueError("unreadable compressed session")
+        if not conversation_is_eligible(path, msgs, meta, vault):
+            if versions:
+                raise ValueError("existing session became unreadable or ineligible")
+            return "skipped"
+        archive_dir(folder)
+        version = {"digest": digest.hexdigest(), "suffix": suffix, "bytes": before[2],
+                   "captured": dt.datetime.now().isoformat(timespec="seconds"),
+                   "last": max((m[1] for m in msgs), default=""), "messages": len(msgs), "mtime": before[3]}
+        # Keep exact snapshot IDs on append, sharing the larger file only when the prefix hash verifies.
+        obsolete = []
+        previous = next((v for v in reversed(versions) if "backing" not in v and v["suffix"] == suffix), None)
+        if (previous and previous["digest"] != version["digest"] and suffix == ".jsonl"
+                and archive_digest(copy, previous["bytes"]) == previous["digest"]):
+            obsolete = [previous]
+            versions = [{**v, "backing": version["digest"]} if archive_snapshot_path(folder, v) ==
+                        archive_snapshot_path(folder, previous) else v for v in versions]
+        versions = [v for v in versions if (v["digest"], v["suffix"]) != (version["digest"], suffix)] + [version]
+        stamps[relative] = {"stamp": before, "version": archive_version_id(version)}
+        # Prefer the latest conversation content when both Codex representations still coexist.
+        candidates = {s["version"] for rel, s in stamps.items() if (base / rel).is_file()}
+        versions.sort(key=lambda v: (v.get("mtime", 0), v["captured"]))
+        latest = max((v for v in versions if archive_version_id(v) in candidates),
+                     key=lambda v: (v.get("last", ""), v.get("messages", 0), v.get("mtime", 0)), default=version)
+        versions = [v for v in versions if v != latest] + [latest]
+        new_data = {"id": identity, "session": sid, "source": src, "stamps": stamps, "versions": versions}
+        copy.chmod(0o600)
+        archive_publish(folder, {"manifest": new_data, "publish": version, "obsolete": obsolete}, copy)
+    return "saved"
+
+
+def archive_scan(vault: Path) -> dict:
+    root = archive_root(vault)
+    counts = {"saved": 0, "unchanged": 0, "skipped": 0, "failed": 0}
+    with archive_lock(root, write=True):
+        for pending in sorted(root.glob("*/pending.json")):
+            try:
+                if not pending.parent.is_symlink() and not pending.is_symlink():
+                    archive_publish(pending.parent, archive_meta(pending))
+            except Exception as e:
+                counts["failed"] += 1
+                print(f"archive: pending recovery failed ({type(e).__name__})", file=sys.stderr)
+        for sid, src, path, _ in iter_sessions():
+            try:
+                counts[archive_one(root, vault, sid, src, path)] += 1
+            except Exception as e:
+                counts["failed"] += 1
+                print(f"archive: {sid}: {type(e).__name__} (will retry)", file=sys.stderr)
+        archive_json(root / "status.json", {**counts, "scanned": dt.datetime.now().isoformat(timespec="seconds")})
+    return counts
+
+
+def archive_records(root: Path):
+    for path in sorted(root.glob("*/session.json")):
+        if not path.parent.is_symlink() and not path.is_symlink():
+            yield path.parent, archive_meta(path)
+
+
+def archive_read_version(folder, record, version):
+    path = archive_snapshot_path(folder, version)
+    if not archive_valid(folder, version):
+        raise ValueError("archive snapshot missing or damaged")
+    parser = read_claude if record["source"] == "claude" else read_codex
+    if "backing" in version:
+        with tempfile.TemporaryDirectory(prefix="gleanings-read-") as tmp:
+            prefix = Path(tmp) / "snapshot.jsonl"
+            remaining = version["bytes"]
+            with path.open("rb") as src, prefix.open("wb") as out:
+                while remaining:
+                    chunk = src.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        raise ValueError("archive prefix truncated")
+                    out.write(chunk)
+                    remaining -= len(chunk)
+            msgs, meta = load_session(lambda: parser(prefix), full_ts=True)
+    else:
+        msgs, meta = load_session(lambda: parser(path), full_ts=True)
+    if not msgs:
+        raise ValueError("archive snapshot unreadable")
+    return msgs, meta
+
+
+def archive_version_id(version):
+    return version["digest"] + version["suffix"]
+
+
+def archive_rows(root, args):
+    if not args.query.strip() or not 1 <= args.limit <= 200:
+        raise ValueError("query and limit required")
+    query = args.query.casefold()
+    since = parse_since(args.since).isoformat() if args.since else ""
+    until = parse_since(args.until).isoformat() if args.until else "9999-12-31"
+    matches, errors, total = [], 0, 0
+    for folder, record in archive_records(root):
+        if args.source and args.source != record["source"]:
+            continue
+        seen = set()
+        for version in reversed(record["versions"]):
+            try:
+                msgs, meta = archive_read_version(folder, record, version)
+            except (OSError, ValueError, AttributeError, TypeError, KeyError):
+                errors += 1
+                continue
+            cwd = meta.get("cwd") or ""
+            if not args.project or args.project.casefold() in cwd.casefold():
+                for n, (role, ts, msg) in enumerate(msgs, 1):
+                    if (ts and not since <= ts[:10] <= until) or (not ts and (args.since or args.until)) or query not in msg.casefold():
+                        continue
+                    key = (n, role, ts, msg)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    start = max(0, msg.casefold().find(query) - 100)
+                    row = {"session": record["session"], "archive_id": record["id"],
+                           "snapshot": archive_version_id(version), "message": n, "role": role,
+                           "time": ts, "project": cwd, "excerpt": msg[start:start+500],
+                           "excerpt_truncated": start > 0 or start + 500 < len(msg)}
+                    total += 1
+                    item = ((ts, record["session"], record["id"], n), total, row)
+                    if len(matches) < args.limit:
+                        heapq.heappush(matches, item)
+                    else:
+                        heapq.heappushpop(matches, item)
+            if not args.all_snapshots:
+                break
+    return {"matches": [item[2] for item in sorted(matches, reverse=True)], "total": total, "unreadable": errors,
+            "truncated": total > args.limit}
+
+
+def archive_read(root, args):
+    if (args.from_ < 1 or (args.to is not None and args.to < args.from_) or args.offset < 0
+            or not 1 <= args.max_chars <= 40000 or not args.session.strip()):
+        raise ValueError("invalid message range")
+    def matching(record):
+        sid = record["session"]
+        short = sid.split(":", 1)[1]
+        uuids = re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", short)
+        return (args.session in (sid, record["id"], short) or short.startswith(args.session)
+                or sid.startswith(args.session) or any(u.startswith(args.session) for u in uuids))
+    records = [(folder, rec) for folder, rec in archive_records(root) if matching(rec)]
+    if len(records) != 1:
+        return {"error": "ambiguous session" if records else "session not found",
+                "candidates": [{"session": r["session"], "archive_id": r["id"]} for _, r in records]}
+    folder, record = records[0]
+    versions = record["versions"]
+    if args.snapshot:
+        versions = [v for v in versions if archive_version_id(v) == args.snapshot]
+        if not versions:
+            return {"error": "snapshot not found"}
+    msgs, meta = archive_read_version(folder, record, versions[-1])
+    requested_end = args.to if args.to is not None else (args.from_ if args.offset else args.from_ + 19)
+    end = min(requested_end, args.from_ + 19, len(msgs))
+    if not args.snapshot:
+        for v in versions[:-1]:
+            if "backing" in v and v["backing"] == versions[-1]["digest"]:
+                continue  # the byte prefix is identical; newly appended messages are unambiguous
+            try:
+                old, _ = archive_read_version(folder, record, v)
+            except (OSError, ValueError):
+                old = []
+            if old[args.from_-1:requested_end] != msgs[args.from_-1:requested_end]:
+                return {"error": "message range differs across snapshots; select a snapshot",
+                        "snapshots": [archive_version_id(x) for x in versions]}
+    rows = []
+    for n in range(args.from_, end + 1):
+        role, ts, msg = msgs[n-1]
+        offset = args.offset if n == args.from_ else 0
+        chunk = msg[offset:offset+args.max_chars]
+        rows.append({"message": n, "role": role, "time": ts, "text": chunk, "offset": offset,
+                     "next_offset": offset + len(chunk) if offset + len(chunk) < len(msg) else None})
+    return {"session": record["session"], "archive_id": record["id"], "snapshot": archive_version_id(versions[-1]),
+            "project": meta.get("cwd"), "total": len(msgs), "messages": rows,
+            "next_from": end + 1 if end < len(msgs) else None}
+
+
+def cmd_archive(args):
+    vault = vault_path(args.vault)
+    root = archive_root(vault)
+    try:
+        if args.archive_cmd == "run":
+            data = archive_scan(vault)
+        else:
+            with archive_lock(root):
+                if args.archive_cmd == "status":
+                    records = list(archive_records(root))
+                    data = {"directory": str(root), "sessions": len(records),
+                            "sources": {src: sum(r["source"] == src for _, r in records) for src in ("claude", "codex")},
+                            "bytes": sum(v["bytes"] for _, r in records for v in r["versions"] if "backing" not in v),
+                            "last_scan": archive_meta(root / "status.json")}
+                elif args.archive_cmd == "search":
+                    data = archive_rows(root, args)
+                else:
+                    data = archive_read(root, args)
+        print(json.dumps(data, ensure_ascii=False))
+        if data.get("error") or data.get("failed"):
+            sys.exit(1)
+    except (OSError, ValueError, KeyError) as e:
+        sys.exit(f"archive: {type(e).__name__}")
+
+
 def collect(since: dt.date, only: str | None = None):
     """Sessions active since `since`, de-duplicated: forked / resumed copies that share their first user message
     are kept once (the longest)."""
@@ -1368,8 +1788,7 @@ def collect(since: dt.date, only: str | None = None):
         if not only:
             if last[:10] < since.isoformat():
                 continue
-            where = f"{meta.get('cwd') or ''} {path}"
-            if any(t in where for t in TEMP_DIRS) and "scratch-workspaces" not in where:
+            if not conversation_is_eligible(path, msgs, meta):
                 continue
         found.append([sid, src, path, msgs, meta, last, []])
     if only:
@@ -1847,7 +2266,6 @@ def due_sessions(vault: Path, state: dict, now: dt.datetime, idle_min: int):
     """Sessions with unprocessed messages whose last activity is at least idle_min ago.
     Yields dicts: sid, attached, start (first message to process), total, last."""
     since = _ts(state["sync_since"])
-    runs = str((vault / RUN_DIR).resolve())
     firsts: dict[str, list] = {}
     for k, v in state["sessions"].items():
         if v.get("first"):
@@ -1864,10 +2282,7 @@ def due_sessions(vault: Path, state: dict, now: dt.datetime, idle_min: int):
         if rec.get("mtime") == mtime.isoformat(timespec="seconds") and "processed" in rec:
             continue   # file unchanged since we last looked
         msgs, meta = load_session(fn, full_ts=True)
-        if not any(m[0] == "user" for m in msgs):
-            continue
-        where = f"{meta.get('cwd') or ''} {path}"
-        if (any(t in where for t in TEMP_DIRS) and "scratch-workspaces" not in where) or runs in where:
+        if not conversation_is_eligible(path, msgs, meta, vault):
             continue
         stamps = [_ts(m[1]) for m in msgs]
         last = max((t for t in stamps if t), default=None)
@@ -1961,6 +2376,12 @@ def cmd_sweep(args):
     if args.run and not sync_on and not building:
         print("auto sync is off (`gleanings.py setup sync on` turns it on)")
         return
+    if args.run and sync_on:
+        try:
+            # Archive before model-related early exits, including quota pauses and first sweep.
+            archive_scan(vault)
+        except Exception as e:
+            print(f"archive: scan failed ({type(e).__name__}); will retry", file=sys.stderr)
     if state.get("quota_paused"):
         q = state["quota_paused"]
         try:
@@ -3349,7 +3770,7 @@ def agent_env(cfg: dict | None = None) -> dict:
 
 SYNC_PARALLEL = 4        # default for config "sync_parallel": filter calls running at the same time
 # refused inside a background write step (GLEANINGS_STEP=1): the sweep marks and commits after the step
-STEP_REFUSED = {"mark", "done", "index", "organized", "init", "sweep", "claims", "inbox-remind", "setup", "init-job"}
+STEP_REFUSED = {"mark", "done", "index", "organized", "init", "sweep", "claims", "inbox-remind", "setup", "init-job", "archive"}
 
 
 def _pool_wait(futs, lock: Path | None):
@@ -5346,6 +5767,7 @@ def setup_lines(cfg: dict) -> list:
         f" — conversations idle {IDLE_MIN} min are synced (checked every 15 min)" if on and job else
         " — but the background job is not installed (run install.sh without --no-launchd)" if on else
         " (`setup sync on` turns it on)"))
+    out.append("original conversation archive: " + ("on (local, before knowledge sync)" if on else "paused"))
     mode = auth_mode(cfg)
     saved = keychain_get() is not None
     d = read_spend()
@@ -5509,6 +5931,18 @@ def main():
     s = sub.add_parser("extract", help='write conversations as numbered Markdown files into --out'); s.add_argument("--since", default="6m"); s.add_argument("--out", required=True)
     s.add_argument("--users-only", action="store_true"); s.add_argument("--max-chars", type=int, default=1500)
     s.add_argument("--session"); s.add_argument("--from", dest="from_", type=int, default=1); s.set_defaults(fn=cmd_extract)
+    s = sub.add_parser("archive", help="local original conversation archive: run, status, search, read")
+    ars = s.add_subparsers(dest="archive_cmd", required=True)
+    for name in ("run", "status"):
+        ars.add_parser(name).set_defaults(fn=cmd_archive)
+    c = ars.add_parser("search"); c.add_argument("query")
+    c.add_argument("--source", choices=("claude", "codex")); c.add_argument("--since"); c.add_argument("--until")
+    c.add_argument("--project"); c.add_argument("--limit", type=int, default=20)
+    c.add_argument("--all-snapshots", action="store_true"); c.set_defaults(fn=cmd_archive)
+    c = ars.add_parser("read"); c.add_argument("session"); c.add_argument("--snapshot")
+    c.add_argument("--from", dest="from_", type=int, default=1); c.add_argument("--to", type=int)
+    c.add_argument("--offset", type=int, default=0); c.add_argument("--max-chars", type=int, default=8000)
+    c.set_defaults(fn=cmd_archive)
     s = sub.add_parser("mark", help='record how far a conversation has been processed, so background sync skips it'); s.add_argument("session", nargs="?")
     s.add_argument("n", nargs="?", default=0)
     s.add_argument("--current", action="store_true",

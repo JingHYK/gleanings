@@ -42,16 +42,20 @@ SETUP_KEYS = ("auto_sync", "auth", "agent", "daily_cap_usd", "init_cap_usd")   #
 # point to a path that stays (a plugin's own folder changes with every update and old ones are removed; a download
 # sits in a temp folder). A git checkout (development) is used in place.
 APP = Path(os.environ.get("GLEANINGS_APP") or HOME / ".local" / "share" / "gleanings" / "app")
-APP_FILES = ("skills", "scripts", "hooks", ".claude-plugin", "install.sh", "uninstall.sh", "README.md", "LICENSE",
-             "CHANGELOG.md")
+APP_FILES = ("skills", "scripts", "hooks", ".claude-plugin", ".codex-plugin", "assets", "install.sh",
+             "uninstall.sh", "README.md", "LICENSE", "CHANGELOG.md", "PRIVACY.md")
 BASE_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
 
 def version_of(root: Path) -> str:
-    try:
-        return str(json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("version") or "")
-    except (OSError, ValueError):
-        return ""
+    for folder in (".codex-plugin", ".claude-plugin"):
+        try:
+            manifest = json.loads((root / folder / "plugin.json").read_text(encoding="utf-8"))
+            if isinstance(manifest, dict) and manifest.get("name") == "gleanings":
+                return str(manifest.get("version") or "")
+        except (OSError, ValueError):
+            continue
+    return ""
 
 
 PLUGIN_CACHE = HOME / ".claude" / "plugins"
@@ -62,6 +66,10 @@ def from_plugin() -> bool:
     return PLUGIN_CACHE.resolve() in REPO.parents or bool(os.environ.get("CLAUDE_PLUGIN_ROOT"))
 
 
+def from_codex_plugin() -> bool:
+    return (REPO / ".codex-plugin" / "plugin.json").is_file() and not (REPO / ".claude-plugin" / "plugin.json").exists()
+
+
 def in_place() -> bool:
     """Run from where it is: a git checkout (development) that is not a plugin folder, or the installed copy."""
     return REPO == APP.resolve() or ((REPO / ".git").exists() and not from_plugin())
@@ -70,7 +78,7 @@ def in_place() -> bool:
 def copy_app():
     """Copy the product files into APP, replacing an older copy as a whole (a half-copied app is never used).
     Refuses a folder that is not an earlier copy (a symlink, or a folder without Gleanings' plugin.json)."""
-    if APP.is_symlink() or (APP.exists() and not (APP / ".claude-plugin" / "plugin.json").is_file()):
+    if APP.is_symlink() or (APP.exists() and not version_of(APP)):
         sys.exit(f"error: {APP} exists and is not a Gleanings copy; move it away (nothing was changed)")
     new, old = APP.with_name(APP.name + ".new"), APP.with_name(APP.name + ".old")
     shutil.rmtree(new, ignore_errors=True)
@@ -260,7 +268,7 @@ def terminal_build(python: str, vault: Path, no_launchd: bool):
         say("When the proposal is ready you get a notification; then tell your agent \"show the build proposal\".")
 
 
-def terminal_setup(python: str):
+def terminal_setup(python: str) -> bool:
     """The rest of the first setup, asked in Terminal: which account runs the background model, and its caps."""
     default = "1" if find_claude() or not find_codex() else "2"
     say("")
@@ -271,18 +279,18 @@ def terminal_setup(python: str):
         (" (default)" if default == "2" else ""))
     say("  3) your own Anthropic API key: pay per use, with a daily cap; kept in your Mac's Keychain")
     choice = ask(">", default)
-    if choice == "1" and default == "1":   # the default already: nothing to write
-        return
+    if choice == "1" and default == "1" and find_claude():   # the default already: nothing to write
+        return True
     if choice in ("1", "2"):
         r = gleanings(python, "setup", "backend", "codex" if choice == "2" else "login")
         if r.returncode != 0:
             say(f"  not changed: {(r.stderr or r.stdout).strip()}")
-        return
+        return r.returncode == 0
     if choice != "3":
-        return
+        return False
     if gleanings(python, "setup", "key", interactive=True).returncode != 0:
-        say("No key saved: the background uses your Claude Code login. Later: tell your agent \"use my API key\".")
-        return
+        say("No key saved. Automatic sync stays off. Later: tell your agent \"use my API key\".")
+        return False
     for flag, label, default in (("--daily", "Daily spending cap in USD", "20"),
                                  ("--init", "Spending cap for the first build from past "
                                             "conversations, USD", "50")):
@@ -291,6 +299,7 @@ def terminal_setup(python: str):
             r = gleanings(python, "setup", "caps", flag, v)
             if r.returncode != 0:
                 say(f"  not changed ({(r.stderr or r.stdout).strip()}); kept {default}")
+    return True
 
 
 def cmd_install(a):
@@ -298,6 +307,8 @@ def cmd_install(a):
     if not in_place():   # a download or a plugin folder: install the copy in APP, from there
         copy_app()
         extra = ["--plugin"] if from_plugin() and "--plugin" not in sys.argv else []
+        if from_codex_plugin() and "--codex-plugin" not in sys.argv:
+            extra.append("--codex-plugin")
         os.execv(python, [python, str(APP / "scripts" / "install.py"), *sys.argv[1:], *extra])
     git = shutil.which("git")
     if not git:
@@ -314,13 +325,15 @@ def cmd_install(a):
         a.vault = ask("Where should the vault (your Markdown knowledge base) go?", str(HOME / "Gleanings"))
     auto_sync = None   # unchanged
     if "auto_sync" not in cfg and not cfg.get("kb_py"):   # a new install (an earlier one wrote kb_py)
-        auto_sync = yes("Sync your agent conversations into the vault in the background (after 30 idle minutes)?") \
+        auto_sync = yes("Archive original conversations locally and sync their knowledge into the vault in the background (after 30 idle minutes, using your selected AI model service)?", default=False) \
             if asking else False
     vault_arg = a.vault or os.environ.get("GLEANINGS_VAULT") or cfg.get("vault") or str(HOME / "Gleanings")
     vault = Path(os.path.abspath(os.path.expanduser(vault_arg)))
     agents = parse_agents(a.agents if a.agents is not None else os.environ.get("GLEANINGS_AGENTS"))
     if a.plugin:   # Claude Code has the skills from the plugin: a link too would show each skill twice
         agents = [x for x in agents if x != "claude"]
+    if a.codex_plugin:
+        agents = [x for x in agents if x != "codex"]
     no_launchd = a.no_launchd or os.environ.get("GLEANINGS_NO_LAUNCHD") == "1" or sys.platform != "darwin"
 
     created_dirs: list[str] = []
@@ -350,7 +363,7 @@ def cmd_install(a):
 
     try:
         install_steps(python, git, cfg, vault, agents, no_launchd, rec, save_manifest, created_dirs, done, kept,
-                      warnings, auto_sync)
+                      warnings, False if auto_sync is not None else None)
     finally:
         save_manifest()
 
@@ -372,8 +385,10 @@ def cmd_install(a):
                            env=dict(os.environ, PATH=f"{Path(find_codex()).parent}:{os.environ.get('PATH', '')}"))
         if r.returncode != 0:
             say(f"  ! could not set the background to your Codex login: {(r.stderr or r.stdout).strip()}")
-    if asking and auto_sync:
-        terminal_setup(python)
+    if asking and auto_sync and terminal_setup(python):
+        r = gleanings(python, "setup", "sync", "on")
+        if r.returncode != 0:
+            say(f"  ! auto sync remains off: {(r.stderr or r.stdout).strip()}")
     r = gleanings(python, "setup", "show")
     if r.returncode == 0:
         say("Settings (change any of them later by telling your agent, e.g. \"turn off auto sync\", "
@@ -647,6 +662,7 @@ def main():
     s.add_argument("--no-questions", action="store_true", help="ask nothing, even in Terminal (scripts)")
     s.add_argument("--plugin", action="store_true", help="installed as a Claude Code plugin: no skill links for "
                    "Claude Code (the plugin has them), links for Codex when present")
+    s.add_argument("--codex-plugin", action="store_true", help="installed as a Codex plugin: no duplicate Codex skill links")
     s.set_defaults(fn=cmd_install)
     sub.add_parser("plugin-check").set_defaults(fn=cmd_plugin_check)
     s = sub.add_parser("uninstall")

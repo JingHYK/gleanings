@@ -13,16 +13,23 @@ never needs a terminal: you run the commands and say what changed.
 - `GLEANINGS_PY` / `GLEANINGS_VAULT` (absolute paths) when your context gives them; otherwise Read
   `~/.config/gleanings/config.json` (`kb_py`, `vault`). Run `python3 <kb_py> setup <…>` — no `VAR=value` prefix.
 - **No config** (Gleanings installed as a plugin, or the install never ran): the installer is
-  `<this skill's folder>/../../scripts/install.py`. Ask where the vault should go (default `~/Gleanings`), then run
-  `python3 <that path> install --no-questions --vault <path>`, adding `--plugin` when this skill's folder is inside
-  `~/.claude/plugins/` (Claude Code gets the skills from the plugin; Codex gets links). It prints the settings; continue with §1.
+  `<this skill's folder>/../../scripts/install.py`. Explain that Gleanings needs macOS, Python 3.9+ and Git, and a
+  signed-in agent CLI for background processing. Installation creates a local vault, copies the bundled program
+  to a stable location, and registers a user-level macOS background service with sync initially off. Ask for
+  approval and where the vault should go (default `~/Gleanings`). Run `python3 <that path> install --no-questions
+  --vault <path>`, adding `--codex-plugin` when the plugin root contains `.codex-plugin/plugin.json`, or `--plugin`
+  when this skill's folder is inside `~/.claude/plugins/`. It prints the settings; continue with §1.
+- **Codex plugin updates**: compare the bundled manifest and the manifest next to the installed program when the
+  user opens setup. If the versions differ, offer to update the local copy using the bundled installer with
+  `--codex-plugin --no-questions` and the same vault. To remove the background service and installed program, run
+  its `uninstall.sh` on the user's request, then tell the user to uninstall the plugin in the Plugins directory.
 
 ## 1. First setup
 
 Run `setup show`. Then ask in one short message, each with its default, in the user's language:
 
-1. **Background sync** — "When a conversation has been idle for 30 minutes, Gleanings reads it in the background and
-   updates your KB (corrections, research, ideas, project progress). Turn it on? (default: yes)". If asked about cost:
+1. **Background sync** — "Gleanings saves original Claude Code and Codex conversation files locally as they change, and when a conversation has been idle for 30 minutes, reads it in the background and
+   updates your KB (corrections, research, ideas, project progress). Knowledge extraction sends relevant conversation text to the model service you select (OpenAI or Anthropic). Turn it on? (default: no)". Turning it off pauses both activities; existing archived files remain stored outside the KB. If asked about cost:
    a quick check of each conversation costs a fraction of a cent; writing costs more when there is something to
    write — a long research conversation can come to about $1.
 2. **Which account pays for the background model** (only if 1 is yes) — "your Claude Code login, your Codex login
@@ -32,12 +39,12 @@ Run `setup show`. Then ask in one short message, each with its default, in the u
 3. **Build the KB from past conversations** — "Do you want me to look through your past conversations and build the
    KB from them? I'll first show how many I find and what it would cost. (default: not now; you can ask any time)".
 
-The user may answer all at once, one at a time, or say "defaults" (→ yes, this agent's login, not now). Do what they
+The user may answer all at once, one at a time, or say "defaults" (→ no, this agent's login, not now). Do what they
 answered; do not ask again what they already said.
 
-- Sync yes / no → `setup sync on` / `setup sync off`.
 - API key → §3. Claude Code login → `setup backend login`; Codex login → `setup backend codex` (skip the command
   when `setup show` already says that account).
+- Sync yes / no → `setup sync on` / `setup sync off`. If sync was enabled, select and verify the requested model account before turning sync on. If the account setup fails, leave sync off and explain the failure.
 - Build now → hand over to gleanings-init (it shows counts, range and cost and waits for the user's OK). Not now → say
   how to ask later ("build my KB from my history").
 
