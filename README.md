@@ -2,6 +2,36 @@
 
 **Gleanings keeps what you work out with Claude Code and Codex — the papers and products it researched for you, the ideas you talked through, the projects you're building — in one connected knowledge base, so your agent can build on all of it in later conversations.**
 
+## Quick install (macOS)
+
+No repository download needed. Pick the agent you already use:
+
+**Claude Code** — in a Claude Code conversation:
+
+```text
+/plugin marketplace add JingHYK/gleanings
+/plugin install gleanings@gleanings
+```
+
+**Codex** — in Terminal:
+
+```bash
+codex plugin marketplace add https://github.com/JingHYK/gleanings.git
+codex plugin add gleanings@gleanings
+```
+
+Start a new conversation in your agent and say **"set up Gleanings"**. Choose your vault, whether to enable background sync, and whether to build the knowledge base from past conversations.
+
+Alternatively, a single Terminal command installs the released version for both agents:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/JingHYK/gleanings/main/get.sh | bash
+```
+
+Requires macOS, Python 3.9+, Git, and a signed-in Claude Code or Codex CLI for background processing. If you already have a repository checkout, `./install.sh` also works (options: `--vault ~/Notes/KB`, `--agents claude,codex|none`, `--no-launchd`, `--no-questions`).
+
+## What Gleanings does
+
 Much of what you do with your agent is figuring things out. You ask it to read a paper and explain it, check what a blog post really claims, find and compare products. You talk an idea through until you know what it should be. You make decisions on the project it's helping you build. Many conversations end with something worth keeping, and then it's buried in its own thread. The next paper on the same topic starts from zero. The product that answers your idea's open question sits in a chat you've forgotten. Your project never hears about the research that would have changed a decision.
 
 Gleanings turns those conversations into one knowledge base on your Mac, with everything linked:
@@ -16,25 +46,6 @@ Gleanings turns those conversations into one knowledge base on your Mac, with ev
 Under the hood: agent skills (`skills/`), a background job that syncs conversations idle for 30 minutes (`scripts/launchd/`), and a standard-library Python helper for everything deterministic (`scripts/gleanings.py`). Claude Code and Codex conversations go into the same vault, whichever account runs the background job. The vault and the job stay on your Mac; the job sends conversation text to the model of the account you choose (Anthropic or OpenAI), as your agent itself does.
 
 Status: early (0.7.0). macOS only.
-
-## Install
-
-Needs macOS, python3 ≥ 3.9 (the one macOS ships is fine), git, and the `claude` or `codex` CLI, logged in: the background job runs on it. Once installed, the skills work in both Claude Code and Codex.
-
-Pick one:
-
-- **Claude Code plugin**: in Claude Code run
-  ```
-  /plugin marketplace add JingHYK/gleanings
-  /plugin install gleanings@gleanings
-  ```
-  In your next session, say "set up Gleanings" (the agent offers it too).
-- **One line in Terminal** (installs the released version):
-  ```
-  curl -fsSL https://raw.githubusercontent.com/JingHYK/gleanings/main/get.sh | bash
-  ```
-  Or hand that line to your agent: it installs without questions and then asks you the setup questions in the conversation.
-- **From a clone**: `./install.sh` (options: `--vault ~/Notes/KB`, `--agents claude,codex|none`, `--no-launchd`, `--no-questions`).
 
 ### First setup
 
